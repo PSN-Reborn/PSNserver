@@ -22,5 +22,14 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+  migrate:
+    profiles: [migration]
+    build: .
+    command: [migrate]
+    environment:
+      PSN_DATABASE_URL: postgres://psn:psn@postgres:5432/psnreborn?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
 volumes:
   postgres-data:
