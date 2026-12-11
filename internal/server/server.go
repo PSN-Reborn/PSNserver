@@ -25,15 +25,15 @@ import (
 var onlineIDPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{2,15}$`)
 
 type server struct {
-	db            *pgxpool.Pool
-	cfg           config.Config
-	logger        *slog.Logger
-	passwordSlots chan struct{}
-	dummyHash     string
-	hub           *realtime.Hub
-	shutdown      context.Context
-	socketSlots   chan struct{}
-	mail          mailer.SMTP
+	db               *pgxpool.Pool
+	cfg              config.Config
+	logger           *slog.Logger
+	passwordSlots    chan struct{}
+	dummyHash        string
+	hub              *realtime.Hub
+	shutdown         context.Context
+	socketSlots      chan struct{}
+	mail             mailer.SMTP
 	recoveryRequests chan string
 }
 type registerRequest struct {
