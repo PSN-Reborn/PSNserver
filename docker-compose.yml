@@ -1,0 +1,26 @@
+services:
+  postgres:
+    image: postgres:16.6
+    environment:
+      POSTGRES_USER: psn
+      POSTGRES_PASSWORD: psn
+      POSTGRES_DB: psnreborn
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U psn -d psnreborn"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  server:
+    build: .
+    environment:
+      PSN_DATABASE_URL: postgres://psn:psn@postgres:5432/psnreborn?sslmode=disable
+      PSN_LISTEN_ADDR: 0.0.0.0:8080
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  postgres-data:

@@ -38,4 +38,8 @@ Migration 005 and trophy endpoints now add catalog-backed, idempotent batch unlo
 
 Migration 006 adds OAuth client metadata and one-use PKCE authorization codes. Authorization-code and refresh-token exchange retain client scope on server sessions. Hosted CI verification pending.
 
+Migration 007 adds RFC 8628 device authorization with pending, slow-down, denied, expired, and one-time approved outcomes. OAuth clients, PKCE, refresh rotation, and device flow are covered by server paths; hosted CI verification pending.
+
+Docker image, Compose local PostgreSQL stack, tagged release packaging, checksums, and GitHub Release workflow added. Release workflow requires pushing a semantic `v*.*.*` tag.
+
 Device authorization, client scopes, profile writes/search, friends, blocks, presence, messaging, trophies, admin, email workflows, WebSocket, OpenAPI, Docker release packaging, Windows runtime smoke test, and full two-user integration test.

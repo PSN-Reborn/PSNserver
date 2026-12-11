@@ -1,0 +1,67 @@
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - os: windows
+            arch: amd64
+            suffix: .exe
+          - os: linux
+            arch: amd64
+            suffix: ''
+          - os: linux
+            arch: arm64
+            suffix: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build portable package
+        shell: bash
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          name="psnserver-${{ matrix.os }}-${{ matrix.arch }}"
+          mkdir -p "dist/$name"
+          go build -trimpath -ldflags='-s -w' -o "dist/$name/psnserver${{ matrix.suffix }}" ./cmd/psnserver
+          go build -trimpath -ldflags='-s -w' -o "dist/$name/psnctl${{ matrix.suffix }}" ./cmd/psnctl
+          cp README.md LICENSE* .env.example "dist/$name/" 2>/dev/null || true
+          cp -r migrations scripts docs "dist/$name/"
+          if [ "${{ matrix.os }}" = windows ]; then
+            cp scripts/start-local.ps1 scripts/status-local.ps1 scripts/stop-local.ps1 "dist/$name/"
+          fi
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          if [ "${{ matrix.os }}" = windows ]; then
+            (cd dist && 7z a -tzip "$name.zip" "$name" >/dev/null)
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/*
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: release-*
+          merge-multiple: true
+      - name: Checksums
+        run: sha256sum dist/* > dist/SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*
+          generate_release_notes: true
