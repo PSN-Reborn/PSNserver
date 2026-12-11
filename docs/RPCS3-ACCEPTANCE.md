@@ -9,7 +9,7 @@ routes firmware service names through its configured DNS.
 Pier documents these requirements:
 
 - User supplies PS3 firmware and games.
-- Pier source build is required. No public Pier binary release exists.
+- The pinned commit has a public [development nightly](https://github.com/openpak/pier/releases/tag/nightly) for Windows x64 and Linux x86-64. The nightly tag moves; verify its commit and artifact digest before use.
 - Firmware must trust the service CA.
 - Pier's published OpenPak run depended on a firmware pin-check modification. That setup is outside PSN Reborn's acceptance scope.
 - Normal XMB email/password sign-in is used. No separate emulator login exists.
@@ -56,9 +56,9 @@ Resource signing keys are optional until firmware requests signed resources:
 
 ## Gate 1: Pier setup
 
-1. Build Pier from pinned commit `acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a`.
-2. Supply authorized PS3 firmware 4.93.
-3. Start Pier with its own profile/cache directories.
+1. Build Pier from pinned commit `acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a` or use a verified nightly for that commit. The tested Windows archive SHA-256 is `a0ac83726ac2b2fb757174ca42f2cda62b9557674b1fcd49caf3dc64623e27e7`.
+2. Supply authorized PS3 firmware 4.93 and the external key file required by this Pier build (`OPENPAK_PS3_KEYS_FILE`).
+3. Start Pier from a persistent location with its own profile/cache directories. Do not install it under Windows `AppData\Local\Temp`.
 4. Configure DNS so every required PS3 service name resolves to gateway.
 5. Verify TLS using the client's supported trust configuration. If the client
    rejects the endpoint under normal verification, mark the run blocked at TLS.
@@ -91,13 +91,11 @@ presence, and messaging remain separate results.
   normal client verification remains unverified.
 - Native ticket cryptography in PSN Reborn is project-owned Ed25519. Sony/Pier
   acceptance remains unverified.
-- Public Pier binary does not exist, so build must happen on test host.
-- Pier nightly Windows artifact was tested at commit `acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a`.
-- Authorized firmware `C:\Users\hetem\Downloads\PS3UPDAT.PUP` was identified as 4.93 and matched the official download metadata: size `206197916` bytes and MD5 `A2B60B6AC1D2E49E230144345616927C`.
-- Firmware installation stopped at Pier's PUP HMAC check because this nightly requires external `ps3_keys.txt`; no authorized key file is present on the test host. XMB boot remains unverified.
+- User-provided `PS3UPDAT.PUP` was identified as 4.93 and matched [Sony's download](https://www.playstation.com/en-us/support/hardware/ps3/system-software/): size `206197916` bytes and MD5 `A2B60B6AC1D2E49E230144345616927C`.
+- Firmware installation stopped at Pier's PUP HMAC check. The [pinned key loader](https://github.com/openpak/pier/blob/acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a/rpcs3/Crypto/key_vault.cpp) requires external `ps3_keys.txt`; none was found. Whether this nightly loads those keys in time for the [PUP check](https://github.com/openpak/pier/blob/acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a/rpcs3/Loader/PUP.cpp) still needs a test with the file present. XMB boot remains unverified.
 
 ## Result record
 
 | Run | Pier commit | Firmware | Gateway | Sign-in | Profile | XMPP | Trophies | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Blocked at firmware install | `acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a` | 4.93, SHA-256 `158471FD834F8EA8036136B6AAB43CD86C7BA73D79CA30E0AF3C0FE0001CF365` | `https://psn.lcereborn.xyz` ready; XMPP TLS `:5223` ready | Pending | Pending | TLS endpoint verified; XMB stream pending | Pending | Pier PUP HMAC check requires absent authorized `ps3_keys.txt` |
+| Blocked at firmware install | `acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a` | 4.93, SHA-256 `158471FD834F8EA8036136B6AAB43CD86C7BA73D79CA30E0AF3C0FE0001CF365` | `https://psn.lcereborn.xyz` ready; XMPP TLS `:5223` ready | Pending | Pending | TLS endpoint verified; XMB stream pending | Pending | Windows x64, GeForce GTX 1650; `Hash check failed`; no external `ps3_keys.txt`; DNS mapping not exercised |
