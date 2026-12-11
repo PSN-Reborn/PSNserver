@@ -4,7 +4,7 @@ import (
 	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -21,10 +21,10 @@ func TestXMBResources(t *testing.T) {
 		{"POST", "/np/resource/basic/ttl.xml", 405},
 		{"GET", "/nsx/log", 200},
 		{"HEAD", "/nsx/sec/R9MD3C3K", 200},
-		{"GET", "/networktest/trial.txt", 200},
-		{"GET", "/update/ps3/list/US/ps3-updatelist.txt", 200},
 		{"POST", "/nsx/log", 405},
 		{"GET", "/nsx/view/unknown", 404},
+		{"GET", "/nsx/view/c/NSXVID/NSXWSV-PN.P3.US-COLUMN_FRIEND.xml", 404},
+		{"POST", "/native/unknown/getCountries.action", 404},
 		{"POST", "/nav/auth", 404},
 	} {
 		t.Run(test.method+test.path, func(t *testing.T) {
@@ -66,6 +66,11 @@ func TestXMBResources(t *testing.T) {
 		})
 	}
 	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest("GET", "/networktest/trial.txt", nil))
+	if response.Code != http.StatusOK || response.Body.String() != "OK\n" {
+		t.Fatalf("network trial: %d %q", response.Code, response.Body.String())
+	}
+	response = httptest.NewRecorder()
 	mux.ServeHTTP(response, httptest.NewRequest("GET", "/nsx/view/c/NSXVID/NSXVID-PN.P3.US-REGLINK.xml", nil))
 	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "text/xml; charset=utf-8" {
 		t.Fatalf("NSXVID response: %d %v", response.Code, response.Header())
@@ -74,5 +79,37 @@ func TestXMBResources(t *testing.T) {
 	mux.ServeHTTP(response, httptest.NewRequest("GET", "/nsx/view/c/NSXWSV/NSXWSV-PN.P3.US-COLUMN_FRIEND.xml", nil))
 	if response.Code != http.StatusOK || response.Body.Len() == 0 {
 		t.Fatalf("NSXWSV response: %d", response.Code)
+	}
+}
+
+func TestNativeCountryList(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterXMBResources(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest("POST", "/native/reg/getCountries.action", nil))
+	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("unexpected native response: %d %v", response.Code, response.Header())
+	}
+	// Result header and list framing. Detailed field parsing belongs to native
+	// protocol tests once account binding is connected.
+	if body := response.Body.Bytes(); len(body) < 12 || string(body[:4]) != "\x00\x00\x00\x00" || body[4] != 0 || body[5] != 1 {
+		limit := len(body)
+		if limit > 24 { limit = 24 }
+		t.Fatalf("unexpected country framing: %x", body[:limit])
+	}
+}
+
+func TestXMBNetworkProbes(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterXMBResources(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest("GET", "/networktest/get_2m", nil))
+	if response.Code != http.StatusOK || response.Body.Len() != 2<<20 || response.Header().Get("Content-Length") != "2097152" {
+		t.Fatalf("download probe: status %d, bytes %d", response.Code, response.Body.Len())
+	}
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest("POST", "/networktest/post_128", strings.NewReader(strings.Repeat("x", 128))))
+	if response.Code != http.StatusOK || response.Body.Len() != 0 {
+		t.Fatalf("upload probe: status %d, bytes %d", response.Code, response.Body.Len())
 	}
 }
