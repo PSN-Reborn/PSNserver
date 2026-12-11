@@ -37,7 +37,7 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	if err := database.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	handler, err := New(ctx, pool, config.Config{SessionTTL: 15 * time.Minute}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handler, err := New(ctx, pool, config.Config{SessionTTL: 15 * time.Minute, DeviceVerificationURI: "https://example.test/device"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,6 +167,50 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	request("GET", "/v1/profile", newAccess, nil, 200)
 	oauthPost("/v1/oauth/revoke", url.Values{"token": {rotation["refresh_token"].(string)}}, 200)
 	request("GET", "/v1/profile", newAccess, nil, 401)
+	for _, outcome := range []string{"approved", "denied", "expired"} {
+		device := oauthPost("/v1/oauth/device/authorize", url.Values{"scope": {"profile"}}, 200)
+		code := device["device_code"].(string)
+		userCode := device["user_code"].(string)
+		poll := url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}, "device_code": {code}}
+		setPollReady := func() {
+			t.Helper()
+			if _, err := pool.Exec(ctx, `UPDATE oauth_device_grants SET poll_after=now()-interval '1 second' WHERE device_hash=$1`, auth.TokenHash(code)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if outcome == "expired" {
+			if _, err := pool.Exec(ctx, `UPDATE oauth_device_grants SET expires_at=now()-interval '1 second' WHERE device_hash=$1`, auth.TokenHash(code)); err != nil {
+				t.Fatal(err)
+			}
+			if got := oauthPost("/v1/oauth/token", poll, 400)["error"]; got != "expired_token" {
+				t.Fatalf("expired device grant: %v", got)
+			}
+			continue
+		}
+		if got := oauthPost("/v1/oauth/token", poll, 400)["error"]; got != "slow_down" {
+			t.Fatalf("early device poll: %v", got)
+		}
+		setPollReady()
+		if got := oauthPost("/v1/oauth/token", poll, 400)["error"]; got != "authorization_pending" {
+			t.Fatalf("pending device grant: %v", got)
+		}
+		request("GET", "/v1/oauth/device/consent?user_code="+url.QueryEscape(userCode), token, nil, 200)
+		decision := map[string]any{"user_code": userCode, "client_id": clientID, "approve": outcome == "approved"}
+		request("POST", "/v1/oauth/device/consent", access, decision, 401)
+		request("POST", "/v1/oauth/device/consent", token, decision, 204)
+		setPollReady()
+		if outcome == "denied" {
+			if got := oauthPost("/v1/oauth/token", poll, 400)["error"]; got != "access_denied" {
+				t.Fatalf("denied device grant: %v", got)
+			}
+			continue
+		}
+		deviceGrant := oauthPost("/v1/oauth/token", poll, 200)
+		request("GET", "/v1/profile", deviceGrant["access_token"].(string), nil, 200)
+		if got := oauthPost("/v1/oauth/token", poll, 400)["error"]; got != "invalid_grant" {
+			t.Fatalf("device replay: %v", got)
+		}
+	}
 	otherID, err := auth.NewID()
 	if err != nil {
 		t.Fatal(err)

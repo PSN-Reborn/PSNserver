@@ -1,5 +1,12 @@
 $ErrorActionPreference = 'Stop'
-docker compose up --build -d postgres
-docker compose run --rm server /psnserver migrate
-docker compose up -d server
-Write-Host 'PSN Reborn server ready at http://127.0.0.1:8080'
+$root = Split-Path -Parent $PSScriptRoot
+Push-Location $root
+try {
+    docker compose run --build --rm server migrate
+    if ($LASTEXITCODE -ne 0) { throw 'Database migration failed.' }
+    docker compose up -d server
+    if ($LASTEXITCODE -ne 0) { throw 'Server startup failed.' }
+    Write-Host 'Server started. Check http://127.0.0.1:8080/readyz for readiness.'
+} finally {
+    Pop-Location
+}
