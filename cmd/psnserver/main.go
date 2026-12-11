@@ -52,7 +52,7 @@ func run(logger *slog.Logger) error {
 	if err := database.CheckSchema(startup, db); err != nil {
 		return err
 	}
-	handler, err := server.New(db, cfg, logger)
+	handler, err := server.New(ctx, db, cfg, logger)
 	if err != nil {
 		return err
 	}

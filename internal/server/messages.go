@@ -80,6 +80,9 @@ func (s *server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not commit message")
 		return
 	}
+	if status == http.StatusCreated {
+		s.notify(stored.RecipientID, "message.received", strconv.FormatInt(stored.ID, 10))
+	}
 	writeJSON(w, status, stored)
 }
 

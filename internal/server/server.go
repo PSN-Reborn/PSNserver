@@ -16,6 +16,7 @@ import (
 	"github.com/PSN-Reborn/PSNserver/internal/auth"
 	"github.com/PSN-Reborn/PSNserver/internal/config"
 	"github.com/PSN-Reborn/PSNserver/internal/database"
+	"github.com/PSN-Reborn/PSNserver/internal/realtime"
 	"github.com/PSN-Reborn/PSNserver/internal/sessions"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -28,6 +29,9 @@ type server struct {
 	logger        *slog.Logger
 	passwordSlots chan struct{}
 	dummyHash     string
+	hub           *realtime.Hub
+	shutdown      context.Context
+	socketSlots   chan struct{}
 }
 type registerRequest struct {
 	OnlineID    string `json:"online_id"`
@@ -49,12 +53,12 @@ type friendRequest struct {
 	OnlineID string `json:"online_id"`
 }
 
-func New(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (http.Handler, error) {
+func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	dummyHash, err := auth.HashPassword("unmatchable dummy verification value")
 	if err != nil {
 		return nil, err
 	}
-	s := &server{db: db, cfg: cfg, logger: logger, passwordSlots: make(chan struct{}, 2), dummyHash: dummyHash}
+	s := &server{db: db, cfg: cfg, logger: logger, passwordSlots: make(chan struct{}, 2), dummyHash: dummyHash, hub: realtime.NewHub(), shutdown: shutdown, socketSlots: make(chan struct{}, 256)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.ready)
@@ -82,6 +86,8 @@ func New(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (http.Handler
 	mux.HandleFunc("POST /v1/messages/{id}/read", s.readMessage)
 	mux.HandleFunc("POST /v1/trophies/{game}/sync", s.syncTrophies)
 	mux.HandleFunc("GET /v1/trophies/{game}", s.listTrophies)
+	mux.HandleFunc("GET /v1/realtime", s.realtime)
+	mux.HandleFunc("GET /v1/presence/{id}", s.presence)
 	mux.HandleFunc("DELETE /v1/blocks/{id}", s.unblockUser)
 	return requestLimit(limitRequests(mux)), nil
 }
@@ -333,6 +339,7 @@ func (s *server) sendFriendRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "could not commit request")
 		return
 	}
+	s.notify(target, "friend.requested", requestID)
 	writeJSON(w, 201, map[string]string{"id": requestID})
 }
 func (s *server) listFriendRequests(w http.ResponseWriter, r *http.Request) {
@@ -422,6 +429,7 @@ func (s *server) acceptFriendRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "could not accept request")
 		return
 	}
+	s.notify(sender, "friend.accepted", id)
 	w.WriteHeader(204)
 }
 func (s *server) rejectFriendRequest(w http.ResponseWriter, r *http.Request) {

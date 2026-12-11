@@ -16,6 +16,8 @@ import (
 	"github.com/PSN-Reborn/PSNserver/internal/auth"
 	"github.com/PSN-Reborn/PSNserver/internal/config"
 	"github.com/PSN-Reborn/PSNserver/internal/database"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 )
 
 func TestAccountSessionLifecycle(t *testing.T) {
@@ -32,7 +34,7 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	if err := database.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	handler, err := New(pool, config.Config{SessionTTL: 15 * time.Minute}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handler, err := New(ctx, pool, config.Config{SessionTTL: 15 * time.Minute}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,12 +147,42 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		t.Fatal("incoming request missing")
 	}
 	request("POST", requestPath+"/accept", otherToken, nil, 204)
+	wsCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	socket, _, err := websocket.Dial(wsCtx, api.URL+"/v1/realtime", &websocket.DialOptions{
+		Subprotocols: []string{realtimeProtocol},
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + otherToken}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.CloseNow()
+	var event struct {
+		Version int    `json:"version"`
+		Type    string `json:"type"`
+		Data    struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := wsjson.Read(wsCtx, socket, &event); err != nil || event.Type != "ready" || event.Version != 1 {
+		t.Fatalf("unexpected ready event: %+v, %v", event, err)
+	}
+	presencePath := "/v1/presence/" + otherAccount["id"].(string)
+	if request("GET", presencePath, token, nil, 200)["online"] != true {
+		t.Fatal("connected friend is offline")
+	}
 	messageKey, err := auth.NewID()
 	if err != nil {
 		t.Fatal(err)
 	}
 	messageBody := map[string]string{"recipient_id": otherAccount["id"].(string), "client_message_id": messageKey, "body": "Persistent offline message"}
 	stored := request("POST", "/v1/messages", token, messageBody, 201)
+	if err := wsjson.Read(wsCtx, socket, &event); err != nil || event.Type != "message.received" || event.Data.ID != stored["id"] {
+		t.Fatalf("unexpected message event: %+v, %v", event, err)
+	}
+	if err := socket.Close(websocket.StatusNormalClosure, "test disconnect"); err != nil {
+		t.Fatal(err)
+	}
 	retried := request("POST", "/v1/messages", token, messageBody, 200)
 	if stored["id"] != retried["id"] {
 		t.Fatal("message retry duplicated storage")
