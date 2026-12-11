@@ -357,5 +357,26 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	request("POST", "/v1/auth/password", newToken, map[string]string{"current_password": "strong test password", "new_password": "replacement password"}, 204)
 	request("GET", "/v1/profile", newToken, nil, 401)
 	request("POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "strong test password"}, 401)
-	request("POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "replacement password"}, 200)
+	beforeRecovery := request("POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "replacement password"}, 200)
+	issueEmailToken := func(purpose string) map[string]string {
+		t.Helper()
+		secret, err := auth.NewToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO account_email_tokens(user_id,purpose,token_hash,expires_at)
+SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`, email, purpose, auth.TokenHash(secret)); err != nil {
+			t.Fatal(err)
+		}
+		return map[string]string{"token": secret}
+	}
+	verify := issueEmailToken("verify")
+	request("POST", "/v1/auth/email/verify", "", verify, 204)
+	request("POST", "/v1/auth/email/verify", "", verify, 400)
+	reset := issueEmailToken("reset")
+	reset["new_password"] = "recovered password"
+	request("POST", "/v1/auth/recovery/complete", "", reset, 204)
+	request("GET", "/v1/profile", beforeRecovery["access_token"].(string), nil, 401)
+	request("POST", "/v1/auth/recovery/complete", "", reset, 400)
+	request("POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "recovered password"}, 200)
 }

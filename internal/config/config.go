@@ -2,6 +2,8 @@ package config
 
 import (
 	"errors"
+	"net"
+	"net/mail"
 	"net/url"
 	"os"
 	"time"
@@ -31,6 +33,15 @@ func Load() (Config, error) {
 	}
 	if c.DatabaseURL == "" {
 		return Config{}, errors.New("PSN_DATABASE_URL is required")
+	}
+	if c.SMTPAddress != "" {
+		host, port, err := net.SplitHostPort(c.SMTPAddress)
+		from, fromErr := mail.ParseAddress(c.SMTPFrom)
+		if err != nil || host == "" || port == "" || fromErr != nil || from.Address != c.SMTPFrom || (c.SMTPUsername == "") != (c.SMTPPassword == "") {
+			return Config{}, errors.New("invalid SMTP address, sender, or credentials")
+		}
+	} else if c.SMTPFrom != "" || c.SMTPUsername != "" || c.SMTPPassword != "" {
+		return Config{}, errors.New("PSN_SMTP_ADDRESS is required for SMTP delivery")
 	}
 	if c.DeviceVerificationURI != "" {
 		u, err := url.Parse(c.DeviceVerificationURI)
