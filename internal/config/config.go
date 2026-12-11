@@ -15,10 +15,10 @@ type Config struct {
 	LogLevel              string
 	SessionTTL            time.Duration
 	DeviceVerificationURI string
-	SMTPAddress string
-	SMTPUsername string
-	SMTPPassword string
-	SMTPFrom string
+	SMTPAddress           string
+	SMTPUsername          string
+	SMTPPassword          string
+	SMTPFrom              string
 }
 
 func Load() (Config, error) {
@@ -28,7 +28,7 @@ func Load() (Config, error) {
 		LogLevel:              envOr("PSN_LOG_LEVEL", "info"),
 		SessionTTL:            15 * time.Minute,
 		DeviceVerificationURI: os.Getenv("PSN_DEVICE_VERIFICATION_URI"),
-		SMTPAddress: os.Getenv("PSN_SMTP_ADDRESS"), SMTPUsername: os.Getenv("PSN_SMTP_USERNAME"),
+		SMTPAddress:           os.Getenv("PSN_SMTP_ADDRESS"), SMTPUsername: os.Getenv("PSN_SMTP_USERNAME"),
 		SMTPPassword: os.Getenv("PSN_SMTP_PASSWORD"), SMTPFrom: os.Getenv("PSN_SMTP_FROM"),
 	}
 	if c.DatabaseURL == "" {
