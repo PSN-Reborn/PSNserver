@@ -14,7 +14,7 @@ type Client struct {
 	done   chan struct{}
 }
 
-func (c *Client) Events() <-chan Event { return c.events }
+func (c *Client) Events() <-chan Event  { return c.events }
 func (c *Client) Done() <-chan struct{} { return c.done }
 
 type Hub struct {

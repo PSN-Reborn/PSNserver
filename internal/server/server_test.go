@@ -151,7 +151,7 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	defer cancel()
 	socket, _, err := websocket.Dial(wsCtx, api.URL+"/v1/realtime", &websocket.DialOptions{
 		Subprotocols: []string{realtimeProtocol},
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + otherToken}},
+		HTTPHeader:   http.Header{"Authorization": {"Bearer " + otherToken}},
 	})
 	if err != nil {
 		t.Fatal(err)
