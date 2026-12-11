@@ -36,4 +36,6 @@ Persistent messaging added next: migration 004, idempotent sends, friendship/blo
 
 Migration 005 and trophy endpoints now add catalog-backed, idempotent batch unlock sync and per-user game summaries. Tests add catalog setup, invalid batch rollback, duplicate sync, and account isolation. CI verification pending.
 
+Migration 006 adds OAuth client metadata and one-use PKCE authorization codes. Authorization-code and refresh-token exchange retain client scope on server sessions. Hosted CI verification pending.
+
 Device authorization, client scopes, profile writes/search, friends, blocks, presence, messaging, trophies, admin, email workflows, WebSocket, OpenAPI, Docker release packaging, Windows runtime smoke test, and full two-user integration test.

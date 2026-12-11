@@ -68,6 +68,9 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	mux.HandleFunc("POST /v1/auth/logout", s.logout)
 	mux.HandleFunc("POST /v1/auth/refresh", s.refreshSession)
 	mux.HandleFunc("POST /v1/auth/password", s.changePassword)
+	mux.HandleFunc("POST /v1/oauth/authorize", s.oauthAuthorize)
+	mux.HandleFunc("POST /v1/oauth/token", s.oauthToken)
+	mux.HandleFunc("POST /v1/oauth/revoke", s.oauthRevoke)
 	mux.HandleFunc("DELETE /v1/sessions", s.revokeAllSessions)
 	mux.HandleFunc("GET /v1/profile", s.profile)
 	mux.HandleFunc("PATCH /v1/profile", s.updateProfile)
@@ -199,12 +202,11 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
-	token := bearer(r)
-	if token == "" {
-		writeError(w, http.StatusUnauthorized, "missing bearer token")
+	if _, ok := s.authenticate(r); !ok {
+		writeError(w, http.StatusUnauthorized, "invalid session")
 		return
 	}
-	result, err := s.db.Exec(r.Context(), `UPDATE sessions SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL`, auth.TokenHash(token))
+	result, err := s.db.Exec(r.Context(), `UPDATE sessions SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL AND oauth_client_id IS NULL`, auth.TokenHash(bearer(r)))
 	if err != nil || result.RowsAffected() != 1 {
 		writeError(w, http.StatusUnauthorized, "invalid session")
 		return
@@ -598,7 +600,10 @@ func (s *server) authenticate(r *http.Request) (string, bool) {
 		return "", false
 	}
 	var id string
-	err := s.db.QueryRow(r.Context(), `SELECT user_id FROM sessions u JOIN users ON users.id=u.user_id WHERE u.token_hash=$1 AND u.revoked_at IS NULL AND u.expires_at>now() AND users.status='active'`, auth.TokenHash(token)).Scan(&id)
+	err := s.db.QueryRow(r.Context(), `SELECT s.user_id FROM sessions s JOIN users u ON u.id=s.user_id
+LEFT JOIN oauth_clients c ON c.client_id=s.oauth_client_id
+WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.status='active'
+AND (s.oauth_client_id IS NULL OR ($2<>'' AND $2=ANY(s.oauth_scopes) AND $2=ANY(c.allowed_scopes)))`, auth.TokenHash(token), oauthScopeForRequest(r)).Scan(&id)
 	return id, err == nil
 }
 func bearer(r *http.Request) string {

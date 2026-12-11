@@ -3,11 +3,14 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -21,12 +24,12 @@ import (
 )
 
 func TestAccountSessionLifecycle(t *testing.T) {
-	url := os.Getenv("PSN_DATABASE_URL")
-	if url == "" {
+	databaseURL := os.Getenv("PSN_DATABASE_URL")
+	if databaseURL == "" {
 		t.Fatal("PSN_DATABASE_URL required")
 	}
 	ctx := context.Background()
-	pool, err := database.Open(ctx, url)
+	pool, err := database.Open(ctx, databaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +96,77 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		t.Fatal("email leaked")
 	}
 	request("GET", "/v1/profile", "", nil, 401)
+	clientID := "test-" + id
+	redirect := "http://127.0.0.1:32123/return"
+	if _, err := pool.Exec(ctx, `INSERT INTO oauth_clients(client_id,name,redirect_uris,allowed_scopes,public_client) VALUES($1,'Test Client',$2,$3,true)`, clientID, []string{redirect}, []string{"profile"}); err != nil {
+		t.Fatal(err)
+	}
+	verifier := strings.Repeat("a", 43)
+	hash := sha256.Sum256([]byte(verifier))
+	approval, err := json.Marshal(map[string]any{
+		"client_id": clientID, "redirect_uri": redirect, "response_type": "code", "scope": "profile", "state": "example-state",
+		"code_challenge": base64.RawURLEncoding.EncodeToString(hash[:]), "code_challenge_method": "S256", "approve": true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorize, err := http.NewRequest("POST", api.URL+"/v1/oauth/authorize", bytes.NewReader(approval))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorize.Header.Set("Content-Type", "application/json")
+	authorize.Header.Set("Authorization", "Bearer "+token)
+	oauthHTTP := *api.Client()
+	oauthHTTP.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	authorized, err := oauthHTTP.Do(authorize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorized.Body.Close()
+	location, err := authorized.Location()
+	if err != nil || authorized.StatusCode != 303 || location.Query().Get("state") != "example-state" || location.Query().Get("code") == "" {
+		t.Fatalf("OAuth authorization failed: %d, %v", authorized.StatusCode, err)
+	}
+	oauthPost := func(path string, form url.Values, want int) map[string]any {
+		t.Helper()
+		form.Set("client_id", clientID)
+		response, err := oauthHTTP.PostForm(api.URL+path, form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != want {
+			body, _ := io.ReadAll(response.Body)
+			t.Fatalf("%s: status %d, want %d: %s", path, response.StatusCode, want, body)
+		}
+		var result map[string]any
+		if path != "/v1/oauth/revoke" {
+			if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	exchange := url.Values{"grant_type": {"authorization_code"}, "redirect_uri": {redirect}, "code": {location.Query().Get("code")}, "code_verifier": {strings.Repeat("b", 43)}}
+	if oauthPost("/v1/oauth/token", exchange, 400)["error"] != "invalid_grant" {
+		t.Fatal("wrong PKCE verifier accepted")
+	}
+	exchange.Set("code_verifier", verifier)
+	grant := oauthPost("/v1/oauth/token", exchange, 200)
+	if grant["scope"] != "profile" || oauthPost("/v1/oauth/token", exchange, 400)["error"] != "invalid_grant" {
+		t.Fatal("OAuth scopes or code replay incorrect")
+	}
+	access := grant["access_token"].(string)
+	request("GET", "/v1/profile", access, nil, 200)
+	request("GET", "/v1/friends", access, nil, 401)
+	request("DELETE", "/v1/sessions", access, nil, 401)
+	refresh := grant["refresh_token"].(string)
+	request("POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": refresh}, 401)
+	rotation := oauthPost("/v1/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}, 200)
+	newAccess := rotation["access_token"].(string)
+	request("GET", "/v1/profile", newAccess, nil, 200)
+	oauthPost("/v1/oauth/revoke", url.Values{"token": {rotation["refresh_token"].(string)}}, 200)
+	request("GET", "/v1/profile", newAccess, nil, 401)
 	otherID, err := auth.NewID()
 	if err != nil {
 		t.Fatal(err)
