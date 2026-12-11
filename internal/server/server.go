@@ -69,8 +69,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 		go s.runRecoveryMail(shutdown)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/np/resource/basic/", compat.XMBHandler{})
-	mux.Handle("/nsx/", compat.XMBHandler{})
+	compat.RegisterXMBResources(mux)
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /metrics", s.metrics)
 	mux.HandleFunc("GET /readyz", s.ready)
