@@ -76,6 +76,11 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 		if err != nil {
 			return nil, err
 		}
+		if cfg.NativeXMPPAddr != "" {
+			if err := s.startNativeXMPP(signer); err != nil {
+				return nil, err
+			}
+		}
 		compat.RegisterNative(mux, signer, s.nativeAuthenticate)
 		mux.HandleFunc("POST /basic_view/sec/get_self_profile", func(w http.ResponseWriter, r *http.Request) {
 			s.nativeSelfProfile(w, r, signer)

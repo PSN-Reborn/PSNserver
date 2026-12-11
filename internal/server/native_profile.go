@@ -109,12 +109,20 @@ func readNativeTicket(w http.ResponseWriter, r *http.Request, signer *compat.Nat
 		http.Error(w, "invalid ticket", http.StatusUnauthorized)
 		return request, compat.TicketIdentity{}, false
 	}
-	id, err := signer.Verify(raw, time.Now())
-	if err != nil || (id.Service != "IV0001-NPXS01001_00" && id.Service != "IV0001-NPXS01001-00") {
+	id, err := verifyNativeXMBTicket(signer, raw)
+	if err != nil {
 		http.Error(w, "invalid ticket", http.StatusUnauthorized)
 		return request, compat.TicketIdentity{}, false
 	}
 	return request, id, true
+}
+
+func verifyNativeXMBTicket(signer *compat.NativeTicketSigner, raw []byte) (compat.TicketIdentity, error) {
+	id, err := signer.Verify(raw, time.Now())
+	if err != nil || (id.Service != "IV0001-NPXS01001_00" && id.Service != "IV0001-NPXS01001-00") {
+		return compat.TicketIdentity{}, compat.ErrInvalidTicket
+	}
+	return id, nil
 }
 
 func (s *server) nativeAcknowledge(w http.ResponseWriter, r *http.Request, signer *compat.NativeTicketSigner, element string) {
