@@ -70,7 +70,8 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 		go s.runRecoveryMail(shutdown)
 	}
 	mux := http.NewServeMux()
-	compat.RegisterXMBResources(mux)
+	compat.RegisterXMBResourcesWithKey(mux, cfg.BasicResourceKey)
+	compat.RegisterDiscoveryResources(mux, cfg.TrophyResourceKey, cfg.MatchingResourceKey)
 	if cfg.NativeTicketKeyPath != "" {
 		signer, err := compat.LoadNativeTicketSigner(cfg.NativeTicketKeyPath)
 		if err != nil {
@@ -89,9 +90,11 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 		mux.HandleFunc("POST /trophy/sec/sync_trophies", func(w http.ResponseWriter, r *http.Request) {
 			s.nativeSyncTrophies(w, r, signer)
 		})
-		mux.HandleFunc("POST /trophy/sec/get_multi_user_info_privacy", func(w http.ResponseWriter, r *http.Request) {
-			s.nativeTrophySummary(w, r, signer)
-		})
+		for _, route := range []string{"get_multi_user_info_privacy", "get_title_list_privacy", "get_modified_title_privacy", "get_latest_trophies_privacy"} {
+			mux.HandleFunc("POST /trophy/sec/"+route, func(w http.ResponseWriter, r *http.Request) {
+				s.nativeTrophyRead(w, r, signer, route == "get_multi_user_info_privacy")
+			})
+		}
 		for operation, element := range map[string]string{"update_ptl": "userplaytime", "update_ci": "consoleinfo", "update_mi": "mediainfo"} {
 			mux.HandleFunc("POST /basic_update/sec/"+operation, func(w http.ResponseWriter, r *http.Request) {
 				s.nativeAcknowledge(w, r, signer, element)

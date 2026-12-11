@@ -1,7 +1,10 @@
 package compat
 
 import (
+	"crypto/hmac"
+	"crypto/sha1"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -11,9 +14,19 @@ import (
 
 const xmbTTL = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<param><interval0>864000</interval0><interval1>864000</interval1><interval2>864000</interval2></param>"
 
+func signResource(body, key []byte) []byte {
+	padded := make([]byte, (len(body)+63)&^63)
+	copy(padded, body)
+	mac := hmac.New(sha1.New, key)
+	_, _ = mac.Write(padded)
+	return append([]byte(fmt.Sprintf("<!--Sce-Np-Signature: %x-->\n", mac.Sum(nil))), body...)
+}
+
 var nsxVID = regexp.MustCompile(`^NSXVID-PN\.P3\.([A-Za-z]{2}|[0-9]{4})-(REGLINK|REGTOP|GLOBAL|LEGALTEXT|EMAILVERIFY|PLUSICON)[0-9]*(?:\.xml)?$`)
-var nsxWSV = regexp.MustCompile(`^NSXWSV-PN\.P3\.([A-Za-z]{2})-(?:XMB_)?(TV_INSTALL|COLUMN_(?:MUSIC|VIDEO|TV|GAME|PSN|PHOTO|NETWORK|FRIEND|USERS|SETTINGS))[0-9]*(?:\.xml)?$`)
+var nsxWSV = regexp.MustCompile(`^NSXWSV-PN\.P3\.(?:(?:GAME|VIDEO)\.)?([A-Za-z]{2})-(?:XMB_)?(WHATSNEW|BILLBOARD|TV_INSTALL|COLUMN_(?:MUSIC|VIDEO|TV|GAME|PSN|PHOTO|NETWORK|FRIEND|USERS|SETTINGS))[0-9]*(?:\.xml)?$`)
 var nsxKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var matchingTitle = regexp.MustCompile(`^[A-Z]{4}[0-9]{5}_[0-9]{2}$`)
+var updateHost = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?$`)
 
 type nsxDocument struct {
 	XMLName xml.Name `xml:"nsx"`
@@ -29,7 +42,12 @@ type nsxSpace struct {
 }
 
 func RegisterXMBResources(mux *http.ServeMux) {
-	mux.HandleFunc("GET /np/resource/basic/ttl.xml", serveTTL)
+	RegisterXMBResourcesWithKey(mux, nil)
+}
+
+func RegisterXMBResourcesWithKey(mux *http.ServeMux, basicKey []byte) {
+	mux.HandleFunc("GET /np/resource/basic/ttl.xml", func(w http.ResponseWriter, r *http.Request) { serveTTL(w, r, basicKey) })
+	mux.HandleFunc("GET /update/ps3/list/{region}/ps3-updatelist.txt", serveUpdateList)
 	mux.HandleFunc("GET /networktest/get_2m", serveTwoMB)
 	mux.HandleFunc("POST /networktest/post", serveNetworkPost)
 	mux.HandleFunc("POST /networktest/post_128", serveNetworkPost)
@@ -41,12 +59,62 @@ func RegisterXMBResources(mux *http.ServeMux) {
 	mux.HandleFunc("GET /nsx/sec/{key}/c/{category}/{file}", serveNSX)
 }
 
-func serveTTL(w http.ResponseWriter, r *http.Request) {
+func RegisterDiscoveryResources(mux *http.ServeMux, trophyKey, matchingKey []byte) {
+	mux.HandleFunc("GET /np/resource/trophy/trophy-status.xml", func(w http.ResponseWriter, r *http.Request) {
+		writeSignedResource(w, r, trophyKey, `<?xml version="1.0" encoding="UTF-8"?><nptrophy status="maintenance"><interval>60</interval></nptrophy>`)
+	})
+	mux.HandleFunc("GET /np/resource/title/{title}/matching/{resource}", func(w http.ResponseWriter, r *http.Request) {
+		title := r.PathValue("title")
+		if !matchingTitle.MatchString(title) || r.PathValue("resource") != title+"-matching.xml" {
+			http.NotFound(w, r)
+			return
+		}
+		writeSignedResource(w, r, matchingKey, `<?xml version="1.0" encoding="UTF-8"?><matching2 status="maintenance" titleid="`+title+`"/>`)
+	})
+}
+
+func writeSignedResource(w http.ResponseWriter, r *http.Request, key []byte, document string) {
+	if len(key) != 20 {
+		http.Error(w, "resource signing unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	body := signResource([]byte(document), key)
+	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
+}
+
+func serveTTL(w http.ResponseWriter, r *http.Request, key []byte) {
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "max-age=3600")
-	w.Header().Set("Content-Length", strconv.Itoa(len(xmbTTL)))
+	body := []byte(xmbTTL)
+	if len(key) == 20 {
+		body = signResource(body, key)
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	if r.Method != http.MethodHead {
-		_, _ = io.WriteString(w, xmbTTL)
+		_, _ = w.Write(body)
+	}
+}
+
+func serveUpdateList(w http.ResponseWriter, r *http.Request) {
+	if !updateHost.MatchString(r.Host) {
+		http.Error(w, "invalid update host", http.StatusBadRequest)
+		return
+	}
+	var body strings.Builder
+	body.WriteString("# PSN Reborn PS3 update list\n")
+	tail := ";ImageVersion=00000001;SystemSoftwareVersion=4.93;CDN=http://" + r.Host + "/update/ps3/image/;CDN_Timeout=30\n"
+	for d := 0; d < 256; d++ {
+		fmt.Fprintf(&body, "Dest=%02x%s", d, tail)
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(body.Len()))
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, body.String())
 	}
 }
 

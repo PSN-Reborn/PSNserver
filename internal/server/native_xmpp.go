@@ -3,17 +3,23 @@ package server
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PSN-Reborn/PSNserver/internal/compat"
+	"github.com/PSN-Reborn/PSNserver/internal/realtime"
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -68,6 +74,9 @@ type nativeXMPPStanza struct {
 	Type      string `xml:"type,attr"`
 	Mechanism string `xml:"mechanism,attr"`
 	Text      string `xml:",chardata"`
+	To        string `xml:"to,attr"`
+	Subject   string `xml:"subject"`
+	Body      string `xml:"body"`
 	Bind      *struct {
 		Resource string `xml:"resource"`
 	} `xml:"urn:ietf:params:xml:ns:xmpp-bind bind"`
@@ -109,6 +118,7 @@ func xmppStreamStart(decoder *xml.Decoder) bool {
 }
 
 func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigner) {
+	conn = &nativeXMPPConn{Conn: conn}
 	defer conn.Close()
 	stop := context.AfterFunc(s.shutdown, func() { _ = conn.Close() })
 	defer stop()
@@ -141,15 +151,38 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 	// Periodic revalidation closes idle streams on moderation or credential changes.
 	ctx, cancel := context.WithCancel(s.shutdown)
 	defer cancel()
+	var presenceMu sync.Mutex
+	var presence *realtime.Client
+	defer func() {
+		presenceMu.Lock()
+		defer presenceMu.Unlock()
+		if presence != nil {
+			s.hub.Disconnect(presence)
+		}
+	}()
 	go func() {
-		ticker := time.NewTicker(20 * time.Second)
+		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
+		var previous map[string]bool
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
 				if !s.nativeXMPPAccountActive(id) || !sendXMPP(conn, "\n") {
+					_ = conn.Close()
+					return
+				}
+				presenceMu.Lock()
+				available := presence != nil
+				presenceMu.Unlock()
+				if !available {
+					previous = nil
+					continue
+				}
+				var ok bool
+				previous, ok = s.nativeXMPPPeerPresence(conn, id, previous)
+				if !ok {
 					_ = conn.Close()
 					return
 				}
@@ -164,10 +197,133 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 		if decoder.Decode(&stanza) != nil || stanza.XMLName.Space != xmppClient || !s.nativeXMPPAccountActive(id) {
 			return
 		}
-		if stanza.XMLName.Local == "iq" && !s.nativeXMPPIQ(conn, stanza, id, &jid) {
-			return
+		switch stanza.XMLName.Local {
+		case "iq":
+			if !s.nativeXMPPIQ(conn, stanza, id, &jid) {
+				return
+			}
+		case "message":
+			if jid == "" || !s.nativeXMPPMessage(conn, stanza, id) {
+				return
+			}
+		case "presence":
+			if jid == "" || stanza.To != "" {
+				continue
+			}
+			presenceMu.Lock()
+			switch {
+			case stanza.Type == "" && presence == nil:
+				presence = s.hub.Connect(id.AccountID)
+				if presence != nil {
+					go drainNativeEvents(conn, presence)
+				}
+			case stanza.Type == "unavailable" && presence != nil:
+				s.hub.Disconnect(presence)
+				presence = nil
+			}
+			presenceMu.Unlock()
 		}
 	}
+}
+
+func drainNativeEvents(conn net.Conn, client *realtime.Client) {
+	for {
+		select {
+		case <-client.Done():
+			return
+		case <-client.Events():
+			// Presence is projected from the current graph on the stream ticker.
+		}
+	}
+}
+
+func (s *server) nativeXMPPPeerPresence(conn net.Conn, id compat.TicketIdentity, previous map[string]bool) (map[string]bool, bool) {
+	ctx, cancel := context.WithTimeout(s.shutdown, 3*time.Second)
+	defer cancel()
+	rows, err := s.db.Query(ctx, `SELECT u.online_id,u.id FROM friendships f JOIN users u ON u.id=f.friend_id JOIN profiles p ON p.user_id=u.id
+		WHERE f.user_id=$1 AND u.status='active' AND p.privacy<>'private' AND NOT EXISTS (
+			SELECT 1 FROM blocked_users b WHERE (b.blocker_id=$1 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$1)
+		) ORDER BY u.online_id LIMIT 1000`, id.AccountID)
+	if err != nil {
+		return previous, false
+	}
+	defer rows.Close()
+	current := make(map[string]bool)
+	for rows.Next() {
+		var onlineID, accountID string
+		if err := rows.Scan(&onlineID, &accountID); err != nil {
+			return previous, false
+		}
+		current[onlineID] = s.hub.Online(accountID)
+	}
+	if rows.Err() != nil {
+		return previous, false
+	}
+	for name, online := range current {
+		if online && !previous[name] && !sendXMPP(conn, `<presence from="`+xmppEscape(name)+`@us.np.np.playstation.net/ps3"/>`) {
+			return previous, false
+		}
+	}
+	for name, online := range previous {
+		if online && !current[name] && !sendXMPP(conn, `<presence from="`+xmppEscape(name)+`@us.np.np.playstation.net/ps3" type="unavailable"/>`) {
+			return previous, false
+		}
+	}
+	return current, true
+}
+
+func (s *server) nativeXMPPMessage(conn net.Conn, stanza nativeXMPPStanza, id compat.TicketIdentity) bool {
+	if stanza.Type == "error" {
+		return true
+	}
+	if len(stanza.ID) > 256 {
+		return false
+	}
+	address, _, _ := strings.Cut(stanza.To, "/")
+	target, domain, _ := strings.Cut(address, "@")
+	body := strings.TrimSpace(stanza.Body)
+	if subject := strings.TrimSpace(stanza.Subject); subject != "" {
+		body = strings.TrimSpace(subject + "\n" + body)
+	}
+	if (stanza.Type != "" && stanza.Type != "chat") || !onlineIDPattern.MatchString(target) || !nativeProfileDomain.MatchString(domain) || body == "" || len(body) > 4096 {
+		return nativeMessageError(conn, stanza.ID, "modify", "bad-request")
+	}
+	ctx, cancel := context.WithTimeout(s.shutdown, 3*time.Second)
+	defer cancel()
+	var recipient string
+	err := s.db.QueryRow(ctx, `SELECT id FROM users WHERE online_id_normalized=$1 AND status='active'`, strings.ToLower(target)).Scan(&recipient)
+	if errors.Is(err, pgx.ErrNoRows) || recipient == id.AccountID {
+		return nativeMessageError(conn, stanza.ID, "cancel", "not-acceptable")
+	}
+	if err != nil {
+		return nativeMessageError(conn, stanza.ID, "wait", "internal-server-error")
+	}
+	var key [16]byte
+	if stanza.ID == "" {
+		if _, err := rand.Read(key[:]); err != nil {
+			return nativeMessageError(conn, stanza.ID, "wait", "internal-server-error")
+		}
+		key[6] = key[6]&0x0f | 0x40
+	} else {
+		digest := sha256.Sum256([]byte("psn-reborn-xmpp\x00" + recipient + "\x00" + stanza.ID + "\x00" + body))
+		copy(key[:], digest[:])
+		key[6] = key[6]&0x0f | 0x80
+	}
+	key[8] = key[8]&0x3f | 0x80
+	clientID := fmt.Sprintf("%x-%x-%x-%x-%x", key[:4], key[4:6], key[6:8], key[8:10], key[10:])
+	_, _, err = s.storeMessage(ctx, id.AccountID, recipient, clientID, body, &id.Epoch)
+	switch {
+	case errors.Is(err, errMessageForbidden):
+		return nativeMessageError(conn, stanza.ID, "cancel", "not-acceptable")
+	case err != nil:
+		return nativeMessageError(conn, stanza.ID, "wait", "internal-server-error")
+	default:
+		return true
+	}
+}
+
+func nativeMessageError(conn net.Conn, id, kind, condition string) bool {
+	return sendXMPP(conn, `<message type="error" id="`+xmppEscape(id)+`"><error type="`+kind+`"><`+condition+` xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></message>`)
 }
 
 func (s *server) nativeXMPPAccountActive(id compat.TicketIdentity) bool {
@@ -238,7 +394,16 @@ func (s *server) nativeXMPPRoster(id compat.TicketIdentity) (string, bool) {
 	return reply.String(), rows.Err() == nil
 }
 
+type nativeXMPPConn struct {
+	net.Conn
+	writeMu sync.Mutex
+}
+
 func sendXMPP(conn net.Conn, value string) bool {
+	if stream, ok := conn.(*nativeXMPPConn); ok {
+		stream.writeMu.Lock()
+		defer stream.writeMu.Unlock()
+	}
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	_, err := io.WriteString(conn, value)
 	return err == nil

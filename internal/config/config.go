@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"net"
 	"net/mail"
@@ -23,6 +24,9 @@ type Config struct {
 	TLSCertPath           string
 	TLSKeyPath            string
 	NativeXMPPAddr        string
+	BasicResourceKey      []byte
+	TrophyResourceKey     []byte
+	MatchingResourceKey   []byte
 }
 
 func Load() (Config, error) {
@@ -38,6 +42,18 @@ func Load() (Config, error) {
 		TLSCertPath:         os.Getenv("PSN_TLS_CERT"),
 		TLSKeyPath:          os.Getenv("PSN_TLS_KEY"),
 		NativeXMPPAddr:      os.Getenv("PSN_NATIVE_XMPP_ADDR"),
+	}
+	for name, key := range map[string]*[]byte{
+		"PSN_BASIC_RESOURCE_KEY": &c.BasicResourceKey, "PSN_TROPHY_RESOURCE_KEY": &c.TrophyResourceKey,
+		"PSN_MATCHING_RESOURCE_KEY": &c.MatchingResourceKey,
+	} {
+		if value := os.Getenv(name); value != "" {
+			decoded, err := hex.DecodeString(value)
+			if err != nil || len(decoded) != 20 {
+				return Config{}, errors.New(name + " must contain 40 hex digits")
+			}
+			*key = decoded
+		}
 	}
 	if c.DatabaseURL == "" {
 		return Config{}, errors.New("PSN_DATABASE_URL is required")

@@ -21,6 +21,9 @@ type message struct {
 	ReadAt          *time.Time `json:"read_at"`
 }
 
+var errMessageForbidden = errors.New("messages require an unblocked friendship")
+var errMessageConflict = errors.New("client_message_id already used for different content")
+
 func (s *server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	sender, ok := s.authenticate(r)
 	if !ok {
@@ -39,51 +42,72 @@ func (s *server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid message")
 		return
 	}
-	tx, err := s.db.Begin(r.Context())
-	if err != nil {
+	stored, created, err := s.storeMessage(r.Context(), sender, request.RecipientID, request.ClientMessageID, request.Body, nil)
+	status := http.StatusOK
+	switch {
+	case errors.Is(err, errMessageForbidden):
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	case errors.Is(err, errMessageConflict):
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	case err != nil:
 		writeError(w, http.StatusInternalServerError, "could not store message")
 		return
+	case created:
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, stored)
+}
+
+func (s *server) storeMessage(ctx context.Context, sender, recipient, clientID, body string, epoch *int64) (message, bool, error) {
+	var stored message
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return stored, false, err
 	}
 	defer tx.Rollback(context.Background())
 	// Share the relationship lock with block/removal so a committed block
 	// cannot race with acceptance of a new message.
-	if err := lockSocialPair(r.Context(), tx, sender, request.RecipientID); err != nil {
-		writeError(w, http.StatusInternalServerError, "could not lock conversation")
-		return
+	if err := lockSocialPair(ctx, tx, sender, recipient); err != nil {
+		return stored, false, err
+	}
+	if epoch != nil {
+		var active bool
+		err := tx.QueryRow(ctx, `SELECT true FROM users WHERE id=$1 AND account_epoch=$2 AND status='active' FOR SHARE`, sender, *epoch).Scan(&active)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return stored, false, errMessageForbidden
+		}
+		if err != nil {
+			return stored, false, err
+		}
 	}
 	var allowed bool
-	err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM friendships f JOIN users u ON u.id=f.friend_id WHERE f.user_id=$1 AND f.friend_id=$2 AND u.status='active') AND NOT EXISTS(SELECT 1 FROM blocked_users WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1))`, sender, request.RecipientID).Scan(&allowed)
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM friendships f JOIN users u ON u.id=f.friend_id WHERE f.user_id=$1 AND f.friend_id=$2 AND u.status='active') AND NOT EXISTS(SELECT 1 FROM blocked_users WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1))`, sender, recipient).Scan(&allowed)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not authorize message")
-		return
+		return stored, false, err
 	}
 	if !allowed {
-		writeError(w, http.StatusForbidden, "messages require an unblocked friendship")
-		return
+		return stored, false, errMessageForbidden
 	}
-	var stored message
-	err = tx.QueryRow(r.Context(), `INSERT INTO messages(sender_id,recipient_id,client_message_id,body) VALUES($1,$2,$3,$4) ON CONFLICT(sender_id,client_message_id) DO NOTHING RETURNING id,sender_id,recipient_id,client_message_id,body,created_at,read_at`, sender, request.RecipientID, request.ClientMessageID, request.Body).Scan(&stored.ID, &stored.SenderID, &stored.RecipientID, &stored.ClientMessageID, &stored.Body, &stored.CreatedAt, &stored.ReadAt)
-	status := http.StatusCreated
+	err = tx.QueryRow(ctx, `INSERT INTO messages(sender_id,recipient_id,client_message_id,body) VALUES($1,$2,$3,$4) ON CONFLICT(sender_id,client_message_id) DO NOTHING RETURNING id,sender_id,recipient_id,client_message_id,body,created_at,read_at`, sender, recipient, clientID, body).Scan(&stored.ID, &stored.SenderID, &stored.RecipientID, &stored.ClientMessageID, &stored.Body, &stored.CreatedAt, &stored.ReadAt)
+	created := err == nil
 	if errors.Is(err, pgx.ErrNoRows) {
-		status = http.StatusOK
-		err = tx.QueryRow(r.Context(), `SELECT id,sender_id,recipient_id,client_message_id,body,created_at,read_at FROM messages WHERE sender_id=$1 AND client_message_id=$2`, sender, request.ClientMessageID).Scan(&stored.ID, &stored.SenderID, &stored.RecipientID, &stored.ClientMessageID, &stored.Body, &stored.CreatedAt, &stored.ReadAt)
+		err = tx.QueryRow(ctx, `SELECT id,sender_id,recipient_id,client_message_id,body,created_at,read_at FROM messages WHERE sender_id=$1 AND client_message_id=$2`, sender, clientID).Scan(&stored.ID, &stored.SenderID, &stored.RecipientID, &stored.ClientMessageID, &stored.Body, &stored.CreatedAt, &stored.ReadAt)
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not store message")
-		return
+		return stored, false, err
 	}
-	if stored.RecipientID != request.RecipientID || stored.Body != request.Body {
-		writeError(w, http.StatusConflict, "client_message_id already used for different content")
-		return
+	if stored.RecipientID != recipient || stored.Body != body {
+		return stored, false, errMessageConflict
 	}
-	if err := tx.Commit(r.Context()); err != nil {
-		writeError(w, http.StatusInternalServerError, "could not commit message")
-		return
+	if err := tx.Commit(ctx); err != nil {
+		return stored, false, err
 	}
-	if status == http.StatusCreated {
+	if created {
 		s.notify(stored.RecipientID, "message.received", strconv.FormatInt(stored.ID, 10))
 	}
-	writeJSON(w, status, stored)
+	return stored, created, nil
 }
 
 func (s *server) messageHistory(w http.ResponseWriter, r *http.Request) {

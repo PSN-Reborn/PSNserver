@@ -46,7 +46,7 @@ type nativeTrophyLevel struct {
 	Next   int `xml:"next,attr"`
 }
 
-func (s *server) nativeTrophySummary(w http.ResponseWriter, r *http.Request, signer *compat.NativeTicketSigner) {
+func (s *server) nativeTrophyRead(w http.ResponseWriter, r *http.Request, signer *compat.NativeTicketSigner, includeSummary bool) {
 	request, id, ok := readNativeTicket(w, r, signer)
 	if !ok {
 		return
@@ -94,6 +94,15 @@ func (s *server) nativeTrophySummary(w http.ResponseWriter, r *http.Request, sig
 	}
 	if !visible {
 		http.NotFound(w, r)
+		return
+	}
+	if !includeSummary {
+		// Public interoperability evidence specifies an empty list for these operations.
+		writeNativeXML(w, struct {
+			XMLName xml.Name `xml:"nptrophy"`
+			Result  string   `xml:"result,attr"`
+			List    struct{} `xml:"list"`
+		}{Result: "00"})
 		return
 	}
 	points := counts.Bronze*15 + counts.Silver*30 + counts.Gold*90 + counts.Platinum*180
