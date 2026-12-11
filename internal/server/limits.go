@@ -61,7 +61,7 @@ func limitRequests(next http.Handler) http.Handler {
 		now := time.Now()
 		allowed := general.allow(host, now)
 		if allowed && (strings.HasPrefix(r.URL.Path, "/v1/auth/") || (r.Method == http.MethodPost &&
-			(r.URL.Path == "/v1/oauth/authorize" || r.URL.Path == "/nav/auth" || r.URL.Path == "/native/reg/bindAccount.action"))) {
+			(r.URL.Path == "/v1/oauth/authorize" || r.URL.Path == "/nav/auth" || strings.HasPrefix(r.URL.Path, "/native/")))) {
 			allowed = account.allow(host, now)
 		}
 		if allowed && r.Method == http.MethodPost && r.URL.Path == "/v1/messages" {

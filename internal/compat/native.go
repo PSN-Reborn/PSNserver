@@ -23,13 +23,15 @@ func RegisterNative(mux *http.ServeMux, signer *NativeTicketSigner, authenticate
 		serveNavAuth(w, r, signer, authenticate)
 	})
 	if signer != nil && authenticate != nil {
-		mux.HandleFunc("POST /native/reg/bindAccount.action", func(w http.ResponseWriter, r *http.Request) {
-			serveBindAccount(w, r, signer, authenticate)
-		})
+		for _, route := range []string{"/native/reg/bindAccount.action", "/native/reg/authenticate.action", "/native/cam/authenticate.action"} {
+			mux.HandleFunc("POST "+route, func(w http.ResponseWriter, r *http.Request) {
+				serveBindAccount(w, r, signer, authenticate, route != "/native/reg/bindAccount.action")
+			})
+		}
 	}
 }
 
-func serveBindAccount(w http.ResponseWriter, r *http.Request, signer *NativeTicketSigner, authenticate NativeAuthenticator) {
+func serveBindAccount(w http.ResponseWriter, r *http.Request, signer *NativeTicketSigner, authenticate NativeAuthenticator, accountManagement bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.TLS == nil {
 		http.Error(w, "HTTPS required", http.StatusForbidden)
@@ -55,7 +57,16 @@ func serveBindAccount(w http.ResponseWriter, r *http.Request, signer *NativeTick
 	copy(value[25:28], "us")
 	copy(value[28:34], "en")
 	value = appendNativeElement(value, 0x5d, signer.bindingCredential(id))
-	writeNativeReply(w, appendNativeElement(make([]byte, 4), 0x5e, value))
+	reply := appendNativeElement(make([]byte, 4), 0x5e, value)
+	if accountManagement {
+		// Firmware requires settings and one service record even without billing.
+		reply = appendNativeElement(reply, 0x5f, make([]byte, 0x3c))
+		service := appendNativeList(make([]byte, 0x1e), 0x15, 0, nil)
+		service = appendNativeElement(service, 0x7d, nil)
+		service = appendNativeElement(service, 0x7e, nil)
+		reply = appendNativeList(reply, 0x16, 1, appendNativeElement(nil, 0x16, service))
+	}
+	writeNativeReply(w, reply)
 }
 
 func serveNavAuth(w http.ResponseWriter, r *http.Request, signer *NativeTicketSigner, authenticate NativeAuthenticator) {

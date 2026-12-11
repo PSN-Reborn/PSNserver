@@ -119,6 +119,10 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if bind.Code != 200 || bind.Body.Len() != 100 || !bytes.Contains(bind.Body.Bytes(), []byte(onlineID)) {
 			t.Fatalf("unexpected binding response: %d, %d bytes", bind.Code, bind.Body.Len())
 		}
+		cam := post("/native/cam/authenticate.action", formType, url.Values{"username": {email}, "password": {account["password"]}}.Encode(), true)
+		if cam.Code != 200 || cam.Body.Len() != 222 || !bytes.HasPrefix(cam.Body.Bytes(), bind.Body.Bytes()) {
+			t.Fatalf("unexpected native account-management response: %d, %d bytes", cam.Code, cam.Body.Len())
+		}
 		form := url.Values{"type": {"0"}, "serviceid": {"IV0001-NPXS01001_00"}, "consoleid": {strings.Repeat("0", 64)}, "loginid": {email}, "password": {account["password"]}}
 		if result := post("/nav/auth", formType, form.Encode(), false); result.Code != 403 {
 			t.Fatalf("plain HTTP sign-in: %d", result.Code)
