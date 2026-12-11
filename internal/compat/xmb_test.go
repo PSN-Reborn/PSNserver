@@ -1,12 +1,14 @@
 package compat
 
 import (
+	"encoding/binary"
 	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestXMBResources(t *testing.T) {
@@ -26,7 +28,6 @@ func TestXMBResources(t *testing.T) {
 		{"GET", "/nsx/view/unknown", 404},
 		{"GET", "/nsx/view/c/NSXVID/NSXWSV-PN.P3.US-COLUMN_FRIEND.xml", 404},
 		{"POST", "/native/unknown/getCountries.action", 404},
-		{"POST", "/nav/auth", 200},
 	} {
 		t.Run(test.method+test.path, func(t *testing.T) {
 			response := httptest.NewRecorder()
@@ -122,17 +123,25 @@ func TestClockTicket(t *testing.T) {
 	RegisterXMBResources(mux)
 	request := httptest.NewRequest("POST", "/nav/auth", strings.NewReader("type=0&serviceid=SCEI-0"))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	start := time.Now().UnixMilli()
 	response := httptest.NewRecorder()
 	mux.ServeHTTP(response, request)
 	if response.Code != http.StatusOK || response.Header().Get("X-I-5-Status") != "OK" || response.Header().Get("Content-Type") != "application/x-i-5-ticket" {
 		t.Fatalf("clock ticket response: %d %v", response.Code, response.Header())
 	}
-	if len(response.Body.Bytes()) < 100 || string(response.Body.Bytes()[:4]) != "@\x00\x00\x00" {
-		t.Fatalf("invalid clock ticket framing: %x", response.Body.Bytes()[:minInt(len(response.Body.Bytes()), 8)])
+	body := response.Body.Bytes()
+	if len(body) != 272 || string(body[:6]) != "@\x00\x00\x00\x30\x00" {
+		t.Fatalf("invalid clock ticket framing: %x", body)
 	}
-}
-
-func minInt(a, b int) int {
-	if a < b { return a }
-	return b
+	issued := int64(binary.BigEndian.Uint64(body[46:54]))
+	if issued < start || issued > time.Now().UnixMilli() {
+		t.Fatalf("unexpected timestamp: %d", issued)
+	}
+	request = httptest.NewRequest("POST", "/nav/auth", strings.NewReader("type=0&serviceid=other"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Header().Get("X-I-5-Status") != "NG; reason=01" || response.Body.Len() != 0 {
+		t.Fatalf("unexpected unsupported service response: %d %v", response.Code, response.Header())
+	}
 }
