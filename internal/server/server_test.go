@@ -398,4 +398,12 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM moderation_actions WHERE target_id=$1`, otherAccount["id"]).Scan(&audited); err != nil || audited != 2 {
 		t.Fatalf("expected two audited status changes, got %d: %v", audited, err)
 	}
+	clientPath := "/v1/admin/oauth/clients/managed-" + id
+	clientConfig := map[string]any{"name": "Managed Client", "public": false, "redirect_uris": []string{redirect}, "scopes": []string{"profile"}}
+	managed := request("PUT", clientPath, adminToken, clientConfig, 201)
+	if secret, ok := managed["client_secret"].(string); !ok || len(secret) != 43 {
+		t.Fatal("confidential client did not receive a generated secret")
+	}
+	request("PUT", clientPath, adminToken, clientConfig, 409)
+	request("DELETE", clientPath, adminToken, nil, 204)
 }

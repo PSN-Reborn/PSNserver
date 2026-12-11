@@ -25,17 +25,54 @@ paths:
   /v1/oauth/device/authorize: {post: {requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object}}}}, responses: {'200': {description: Device grant}}}}
   /v1/oauth/device/consent: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Device request}}}, post: {security: [{bearerAuth: []}], requestBody: {required: true, content: {application/json: {schema: {type: object}}}}, responses: {'204': {description: Decided}}}}
   /v1/profile: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Profile}}}, patch: {security: [{bearerAuth: []}], responses: {'200': {description: Updated}}}}
+  /v1/sessions: {delete: {security: [{bearerAuth: []}], responses: {'204': {description: All account sessions revoked}}}}
+  /v1/users/search:
+    get:
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: query, name: q, required: true, schema: {type: string, minLength: 1, maxLength: 16}}
+      responses: {'200': {description: Privacy-filtered matching users}}
   /v1/friends: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Friends}}}}
+  /v1/friends/{id}:
+    parameters: [{$ref: '#/components/parameters/UserID'}]
+    delete: {security: [{bearerAuth: []}], responses: {'204': {description: Friendship removed}}}
   /v1/friends/requests: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Requests}}}, post: {security: [{bearerAuth: []}], responses: {'201': {description: Sent}}}}
+  /v1/friends/requests/{id}:
+    parameters: [{$ref: '#/components/parameters/UserID'}]
+    delete: {security: [{bearerAuth: []}], responses: {'204': {description: Request cancelled or rejected}}}
+  /v1/friends/requests/{id}/accept:
+    parameters: [{$ref: '#/components/parameters/UserID'}]
+    post: {security: [{bearerAuth: []}], responses: {'204': {description: Request accepted}}}
   /v1/blocks: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Blocks}}}}
+  /v1/blocks/{id}:
+    parameters: [{$ref: '#/components/parameters/UserID'}]
+    post: {security: [{bearerAuth: []}], responses: {'204': {description: User blocked}}}
+    delete: {security: [{bearerAuth: []}], responses: {'204': {description: User unblocked}}}
   /v1/messages: {post: {security: [{bearerAuth: []}], responses: {'201': {description: Sent}}}}
   /v1/messages/unread: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Unread messages}}}}
+  /v1/messages/conversations/{id}:
+    parameters: [{$ref: '#/components/parameters/UserID'}]
+    get: {security: [{bearerAuth: []}], responses: {'200': {description: Conversation history}}}
+  /v1/messages/{id}/read:
+    parameters: [{in: path, name: id, required: true, schema: {type: integer, format: int64, minimum: 1}}]
+    post: {security: [{bearerAuth: []}], responses: {'204': {description: Message marked read}}}
   /v1/trophies/{game}: {get: {security: [{bearerAuth: []}], parameters: [{in: path, name: game, required: true, schema: {type: string}}], responses: {'200': {description: Trophy catalog}}}}
   /v1/trophies/{game}/sync: {post: {security: [{bearerAuth: []}], parameters: [{in: path, name: game, required: true, schema: {type: string}}], responses: {'200': {description: Synchronized}}}}
   /v1/realtime: {get: {security: [{bearerAuth: []}], responses: {'101': {description: WebSocket upgrade}}}}
-  /v1/presence/{id}: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Presence}}}}
-  /v1/admin/users/{id}/status: {patch: {security: [{bearerAuth: []}], responses: {'204': {description: Moderated}}}}
+  /v1/presence/{id}:
+    parameters: [{$ref: '#/components/parameters/UserID'}]
+    get: {security: [{bearerAuth: []}], responses: {'200': {description: Presence}}}
+  /v1/admin/users/{id}/status:
+    parameters: [{$ref: '#/components/parameters/UserID'}]
+    patch: {security: [{bearerAuth: []}], responses: {'204': {description: Moderated}}}
+  /v1/admin/oauth/clients/{id}:
+    parameters: [{$ref: '#/components/parameters/ClientID'}]
+    put: {security: [{bearerAuth: []}], responses: {'201': {description: Client registered}}}
+    delete: {security: [{bearerAuth: []}], responses: {'204': {description: Client removed}}}
 components:
+  parameters:
+    UserID: {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    ClientID: {in: path, name: id, required: true, schema: {type: string}}
   securitySchemes: {bearerAuth: {type: http, scheme: bearer}}
   schemas:
     RegisterRequest: {type: object, required: [online_id, email, password, display_name], properties: {online_id: {type: string}, email: {type: string, format: email}, password: {type: string, format: password}, display_name: {type: string}}}

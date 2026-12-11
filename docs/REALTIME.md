@@ -1,7 +1,9 @@
 # Realtime protocol
 
-`GET /v1/realtime` upgrades to WebSocket. Authenticate with `Authorization: Bearer <access token>` during the HTTP upgrade. Query-string tokens are rejected because URLs leak through logs and browser history.
+`GET /v1/realtime` upgrades to WebSocket. Use a first-party `Authorization: Bearer <access token>` header and negotiate `psn-reborn.v1`. Server checks `Origin` against request host when supplied. Native WebSocket clients can set the authorization header; browser WebSocket APIs cannot set it directly. Do not pass credentials in the URL.
 
-Server events are JSON objects with integer `version`, string `type`, and optional `data`. Current connection event is `pong`; clients must send `{"type":"ping"}` at least once every 90 seconds. Server closes connections that send another message type, exceed the bounded write queue, or exceed the per-account limit of eight active sockets. Each socket has a 32-event bounded queue; slow consumers disconnect rather than grow memory.
+Server sends text JSON frames with integer `version` (currently `1`), string `type`, and `data` (`null` for `ready`, `{"id":"…"}` for resource events). Events: `ready`, `message.received`, `friend.requested`, `friend.accepted`. Notification delivery is best-effort; fetch persisted state through HTTP after reconnecting.
 
-Presence is process-local and reflects active authenticated WebSocket observations. Multiple sockets keep an account online until final disconnect. Presence is not persisted as a permanent boolean. Cross-process presence and friend/message notification fanout require a future shared broker or single-process deployment constraint.
+Server sends WebSocket Ping frames every 20 seconds. Respond with WebSocket Pong frames. Client application frames are not supported. Server revalidates access tokens before notifications and heartbeats. Reconnect using the new access token after refresh.
+
+Limits: eight connections per account, 256 upgrade or open connections per process, 32 queued events per connection. Slow consumers disconnect. `GET /v1/presence/{id}` reports process-local connection presence to the account itself and eligible friends; private profiles and blocks hide presence from other users.
