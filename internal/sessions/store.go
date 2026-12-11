@@ -123,7 +123,11 @@ func (s Store) rotate(ctx context.Context, token string, clientID *string) (Cred
 	var consumed *time.Time
 	var valid bool
 	var scopes []string
-	err = tx.QueryRow(ctx, `SELECT s.id,t.consumed_at,s.revoked_at IS NULL AND s.refresh_expires_at>now() AND u.status='active',s.oauth_scopes FROM session_refresh_tokens t JOIN sessions s ON s.id=t.session_id JOIN users u ON u.id=s.user_id WHERE t.token_hash=$1 AND s.oauth_client_id IS NOT DISTINCT FROM $2 FOR UPDATE OF s,t`, auth.TokenHash(token), clientID).Scan(&sessionID, &consumed, &valid, &scopes)
+	err = tx.QueryRow(ctx, `SELECT s.id,t.consumed_at,s.revoked_at IS NULL AND s.refresh_expires_at>now() AND u.status='active'
+AND (s.oauth_client_id IS NULL OR s.oauth_scopes <@ c.allowed_scopes),s.oauth_scopes
+FROM session_refresh_tokens t JOIN sessions s ON s.id=t.session_id JOIN users u ON u.id=s.user_id
+LEFT JOIN oauth_clients c ON c.client_id=s.oauth_client_id
+WHERE t.token_hash=$1 AND s.oauth_client_id IS NOT DISTINCT FROM $2 FOR UPDATE OF s,t`, auth.TokenHash(token), clientID).Scan(&sessionID, &consumed, &valid, &scopes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Credentials{}, ErrInvalid
 	}

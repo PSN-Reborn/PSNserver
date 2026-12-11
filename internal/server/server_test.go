@@ -201,6 +201,10 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	access := grant["access_token"].(string)
 	request("GET", "/v1/profile", access, nil, 200)
 	request("GET", "/v1/friends", access, nil, 401)
+	request("GET", "/v1/friends/requests", access, nil, 401)
+	request("GET", "/v1/messages/unread", access, nil, 401)
+	request("GET", "/v1/trophies/TEST-GAME", access, nil, 401)
+	request("PATCH", "/v1/profile", access, map[string]string{"privacy": "public"}, 401)
 	request("DELETE", "/v1/sessions", access, nil, 401)
 	request("GET", "/v1/realtime", access, nil, 401)
 	request("POST", "/v1/oauth/authorize", access, nil, 401)
@@ -209,6 +213,17 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	rotation := oauthPost("/v1/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}, 200)
 	newAccess := rotation["access_token"].(string)
 	request("GET", "/v1/profile", newAccess, nil, 200)
+	if _, err := pool.Exec(ctx, `UPDATE oauth_clients SET allowed_scopes=ARRAY['friends'] WHERE client_id=$1`, clientID); err != nil {
+		t.Fatal(err)
+	}
+	request("GET", "/v1/profile", newAccess, nil, 401)
+	request("GET", "/v1/friends", newAccess, nil, 401)
+	if got := oauthPost("/v1/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rotation["refresh_token"].(string)}}, 400)["error"]; got != "invalid_grant" {
+		t.Fatalf("refresh accepted removed scope: %v", got)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE oauth_clients SET allowed_scopes=ARRAY['profile'] WHERE client_id=$1`, clientID); err != nil {
+		t.Fatal(err)
+	}
 	oauthPost("/v1/oauth/revoke", url.Values{"token": {rotation["refresh_token"].(string)}}, 200)
 	request("GET", "/v1/profile", newAccess, nil, 401)
 	for _, outcome := range []string{"approved", "denied", "expired"} {

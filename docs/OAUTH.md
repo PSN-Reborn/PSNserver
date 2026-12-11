@@ -8,4 +8,13 @@ Browser clients navigate to `GET /v1/oauth/authorize` with `client_id`, `redirec
 
 `POST /v1/oauth/token` requires `application/x-www-form-urlencoded`. It supports `grant_type=authorization_code` and `grant_type=refresh_token`. Confidential clients authenticate with HTTP Basic client credentials. Public clients omit secret and still require PKCE. Authorization codes expire after 60 seconds and are atomically consumed. OAuth sessions retain client and scopes; refresh tokens rotate and replay revokes session family.
 
-Supported scopes: `profile`, `friends`, `messages`, `trophies`.
+Delegated permissions are limited to these routes:
+
+| Scope | Permissions |
+| --- | --- |
+| `profile` | Read own profile |
+| `friends` | List friends and friend requests; read visible presence |
+| `messages` | Send, read conversation history and unread count, mark received messages read |
+| `trophies` | Read own trophy data and sync unlocks |
+
+Other protected routes, including WebSocket upgrade and all account, moderation, and client management actions, require first-party credentials. Each delegated request checks both the session's granted scopes and the current client allowlist.

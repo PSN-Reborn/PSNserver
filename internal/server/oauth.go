@@ -26,7 +26,7 @@ func oauthScopeForRequest(r *http.Request) string {
 	switch r.Pattern {
 	case "GET /v1/profile":
 		return "profile"
-	case "GET /v1/friends", "GET /v1/presence/{id}":
+	case "GET /v1/friends", "GET /v1/friends/requests", "GET /v1/presence/{id}":
 		return "friends"
 	case "GET /v1/messages/unread", "GET /v1/messages/conversations/{id}", "POST /v1/messages", "POST /v1/messages/{id}/read":
 		return "messages"
