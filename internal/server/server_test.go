@@ -3,15 +3,20 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -80,7 +85,71 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		return result
 	}
 	account := map[string]string{"online_id": onlineID, "email": email, "password": "strong test password", "display_name": "Test User"}
-	request("POST", "/v1/auth/register", "", account, 201)
+	registered := request("POST", "/v1/auth/register", "", account, 201)
+	t.Run("native sign-in and profile", func(t *testing.T) {
+		_, key, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "ticket.pem")
+		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0600); err != nil {
+			t.Fatal(err)
+		}
+		native, err := New(ctx, pool, config.Config{NativeTicketKeyPath: path}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		post := func(route, contentType, body string, secure bool) *httptest.ResponseRecorder {
+			scheme := "http"
+			if secure {
+				scheme = "https"
+			}
+			req := httptest.NewRequest(http.MethodPost, scheme+"://example.test"+route, strings.NewReader(body))
+			req.Header.Set("Content-Type", contentType)
+			result := httptest.NewRecorder()
+			native.ServeHTTP(result, req)
+			return result
+		}
+		const formType = "application/x-www-form-urlencoded"
+		bind := post("/native/reg/bindAccount.action", formType, url.Values{"username": {email}, "password": {account["password"]}}.Encode(), true)
+		if bind.Code != 200 || bind.Body.Len() != 100 || !bytes.Contains(bind.Body.Bytes(), []byte(onlineID)) {
+			t.Fatalf("unexpected binding response: %d, %d bytes", bind.Code, bind.Body.Len())
+		}
+		form := url.Values{"type": {"0"}, "serviceid": {"IV0001-NPXS01001_00"}, "consoleid": {strings.Repeat("0", 64)}, "loginid": {email}, "password": {account["password"]}}
+		if result := post("/nav/auth", formType, form.Encode(), false); result.Code != 403 {
+			t.Fatalf("plain HTTP sign-in: %d", result.Code)
+		}
+		form.Set("password", "wrong")
+		if result := post("/nav/auth", formType, form.Encode(), true); result.Header().Get("X-I-5-Status") != "NG; reason=14" || result.Body.Len() != 0 {
+			t.Fatalf("wrong-password response: %d %v", result.Code, result.Header())
+		}
+		form.Set("password", account["password"])
+		ticket := post("/nav/auth", formType, form.Encode(), true)
+		if ticket.Code != 200 || ticket.Header().Get("X-I-5-Status") != "OK" {
+			t.Fatalf("native sign-in: %d %v", ticket.Code, ticket.Header())
+		}
+		readProfile := func(raw []byte) *httptest.ResponseRecorder {
+			return post("/basic_view/sec/get_self_profile", "text/xml", "<profile><ticket>"+base64.StdEncoding.EncodeToString(raw)+"</ticket></profile>", true)
+		}
+		if result := readProfile(ticket.Body.Bytes()); result.Code != 200 || !strings.Contains(result.Body.String(), "<onlinename>Test User</onlinename>") {
+			t.Fatalf("native self profile: %d %s", result.Code, result.Body.String())
+		}
+		forged := bytes.Clone(ticket.Body.Bytes())
+		forged[len(forged)-1] ^= 1
+		if result := readProfile(forged); result.Code != 401 {
+			t.Fatalf("modified ticket accepted: %d", result.Code)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE users SET account_epoch=account_epoch+1 WHERE id=$1`, registered["id"]); err != nil {
+			t.Fatal(err)
+		}
+		if result := readProfile(ticket.Body.Bytes()); result.Code != 401 {
+			t.Fatalf("revoked ticket accepted: %d", result.Code)
+		}
+	})
 	request("POST", "/v1/auth/register", "", account, 409)
 	request("POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "wrong"}, 401)
 	login := request("POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "strong test password"}, 200)
