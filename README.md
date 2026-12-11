@@ -13,9 +13,9 @@ Not implemented yet: device authorization, OAuth/PKCE clients, friends, presence
 1. Install PostgreSQL or use a local PostgreSQL container. Keep database port loopback-only.
 2. Download CI/release-built executable. Go compiler not required.
 3. Copy `.env.example` to `.env`; set `PSN_DATABASE_URL` with local credentials.
-4. Run `scripts/start-local.ps1` from PowerShell.
+4. Run `scripts/start-local.ps1 -Migrate` from PowerShell to explicitly apply migrations and start in foreground.
 5. Check `scripts/status-local.ps1` or `http://127.0.0.1:8080/readyz`.
 
-Server applies versioned migrations on startup. It never deletes data. Use `scripts/stop-local.ps1` for shutdown.
+Normal startup checks schema without changing it. Press Ctrl+C in the server console for graceful shutdown. `scripts/stop-local.ps1` explains shutdown; automated Windows process control remains incomplete.
 
 API contract: `api/openapi.yaml`. Architecture and status: `docs/PROGRESS.md`.

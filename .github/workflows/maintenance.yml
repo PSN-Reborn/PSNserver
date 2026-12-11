@@ -1,0 +1,26 @@
+name: Source maintenance
+on:
+  push:
+    branches: [bootstrap-source]
+permissions:
+  contents: write
+jobs:
+  normalize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go mod tidy
+      - run: gofmt -w .
+      - name: Commit normalized source on bootstrap branch
+        run: |
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add go.mod go.sum '*.go'
+          if ! git diff --cached --quiet; then
+            git commit -m "Normalize Go source and resolve dependency checksums"
+            git push origin HEAD:bootstrap-source
+          fi

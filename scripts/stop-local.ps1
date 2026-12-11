@@ -1,2 +1,3 @@
-$process = Get-Process psnserver -ErrorAction SilentlyContinue
-if ($process) { $process | Stop-Process; Write-Host "PSN Reborn Server stopped." } else { Write-Host "PSN Reborn Server not running." }
+$ErrorActionPreference = 'Stop'
+Write-Host 'Server runs in its own console. Press Ctrl+C in that console for bounded graceful shutdown.'
+Write-Host 'No processes were terminated.'
