@@ -1,82 +1,46 @@
 openapi: 3.1.0
 info:
   title: PSN Reborn Server API
-  version: 0.1.0
-  description: Versioned identity and profile API. Unimplemented domains are omitted.
+  version: 1.0.0
+  description: PostgreSQL-backed PSN core API.
 servers:
   - url: http://127.0.0.1:8080
 paths:
-  /healthz:
-    get:
-      responses:
-        '200': { description: Process is running }
-  /readyz:
-    get:
-      responses:
-        '200': { description: Database is reachable and schema is current }
-        '503': { description: Dependency unavailable }
-  /v1/status:
-    get:
-      responses:
-        '200': { description: Service status }
-  /v1/auth/register:
-    post:
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/RegisterRequest' }
-      responses:
-        '201': { description: Account created }
-        '400': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-  /v1/auth/login:
-    post:
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/LoginRequest' }
-      responses:
-        '200': { description: Session created }
-        '401': { $ref: '#/components/responses/Error' }
-  /v1/auth/logout:
-    post:
-      security: [{ bearerAuth: [] }]
-      responses:
-        '204': { description: Session revoked }
-        '401': { $ref: '#/components/responses/Error' }
-  /v1/profile:
-    get:
-      security: [{ bearerAuth: [] }]
-      responses:
-        '200': { description: Authenticated user's profile }
-        '401': { $ref: '#/components/responses/Error' }
+  /healthz: {get: {responses: {'200': {description: Process running}}}}
+  /readyz: {get: {responses: {'200': {description: Database ready}, '503': {description: Database unavailable}}}}
+  /metrics: {get: {responses: {'200': {description: Loopback Prometheus metrics}}}}
+  /v1/status: {get: {responses: {'200': {description: Service status}}}}
+  /v1/auth/register: {post: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RegisterRequest'}}}}, responses: {'201': {description: Created}, '400': {$ref: '#/components/responses/Error'}, '409': {$ref: '#/components/responses/Error'}}}}
+  /v1/auth/login: {post: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LoginRequest'}}}}, responses: {'200': {description: Session}, '401': {$ref: '#/components/responses/Error'}}}}
+  /v1/auth/logout: {post: {security: [{bearerAuth: []}], responses: {'204': {description: Revoked}}}}
+  /v1/auth/refresh: {post: {requestBody: {required: true, content: {application/json: {schema: {type: object, required: [refresh_token], properties: {refresh_token: {type: string}}}}}}, responses: {'200': {description: Rotated session}}}}
+  /v1/auth/password: {post: {security: [{bearerAuth: []}], requestBody: {required: true, content: {application/json: {schema: {type: object, required: [current_password, new_password], properties: {current_password: {type: string, format: password}, new_password: {type: string, minLength: 12, format: password}}}}}}, responses: {'204': {description: Changed}}}}
+  /v1/auth/email/verify: {post: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TokenRequest'}}}}, responses: {'204': {description: Verified}}}}
+  /v1/auth/email/resend: {post: {security: [{bearerAuth: []}], responses: {'204': {description: Sent}}}}
+  /v1/auth/recovery/request: {post: {requestBody: {required: true, content: {application/json: {schema: {type: object, required: [email], properties: {email: {type: string, format: email}}}}}}, responses: {'202': {description: Queued}}}}
+  /v1/auth/recovery/complete: {post: {requestBody: {required: true, content: {application/json: {schema: {type: object, required: [token, new_password], properties: {token: {type: string}, new_password: {type: string, format: password}}}}}}, responses: {'204': {description: Password changed}}}}
+  /v1/oauth/authorize: {post: {security: [{bearerAuth: []}], requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AuthorizeRequest'}}}}, responses: {'303': {description: Redirect with code}}}}
+  /v1/oauth/token: {post: {requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object}}}}, responses: {'200': {description: Token}, '400': {$ref: '#/components/responses/Error'}}}}
+  /v1/oauth/revoke: {post: {requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object}}}}, responses: {'200': {description: Revoked}}}}
+  /v1/oauth/device/authorize: {post: {requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object}}}}, responses: {'200': {description: Device grant}}}}
+  /v1/oauth/device/consent: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Device request}}}, post: {security: [{bearerAuth: []}], requestBody: {required: true, content: {application/json: {schema: {type: object}}}}, responses: {'204': {description: Decided}}}}
+  /v1/profile: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Profile}}}, patch: {security: [{bearerAuth: []}], responses: {'200': {description: Updated}}}}
+  /v1/friends: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Friends}}}}
+  /v1/friends/requests: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Requests}}}, post: {security: [{bearerAuth: []}], responses: {'201': {description: Sent}}}}
+  /v1/blocks: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Blocks}}}}
+  /v1/messages: {post: {security: [{bearerAuth: []}], responses: {'201': {description: Sent}}}}
+  /v1/messages/unread: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Unread messages}}}}
+  /v1/trophies/{game}: {get: {security: [{bearerAuth: []}], parameters: [{in: path, name: game, required: true, schema: {type: string}}], responses: {'200': {description: Trophy catalog}}}}
+  /v1/trophies/{game}/sync: {post: {security: [{bearerAuth: []}], parameters: [{in: path, name: game, required: true, schema: {type: string}}], responses: {'200': {description: Synchronized}}}}
+  /v1/realtime: {get: {security: [{bearerAuth: []}], responses: {'101': {description: WebSocket upgrade}}}}
+  /v1/presence/{id}: {get: {security: [{bearerAuth: []}], responses: {'200': {description: Presence}}}}
+  /v1/admin/users/{id}/status: {patch: {security: [{bearerAuth: []}], responses: {'204': {description: Moderated}}}}
 components:
-  securitySchemes:
-    bearerAuth: { type: http, scheme: bearer }
+  securitySchemes: {bearerAuth: {type: http, scheme: bearer}}
   schemas:
-    RegisterRequest:
-      type: object
-      required: [online_id, email, password, display_name]
-      properties:
-        online_id: { type: string, minLength: 3, maxLength: 16, pattern: '^[A-Za-z][A-Za-z0-9_-]{2,15}$' }
-        email: { type: string, format: email, maxLength: 254 }
-        password: { type: string, minLength: 12, maxLength: 128, format: password }
-        display_name: { type: string, minLength: 1, maxLength: 64 }
-    LoginRequest:
-      type: object
-      required: [email, password]
-      properties:
-        email: { type: string, format: email }
-        password: { type: string, format: password }
-        client_id: { type: string, maxLength: 64 }
+    RegisterRequest: {type: object, required: [online_id, email, password, display_name], properties: {online_id: {type: string}, email: {type: string, format: email}, password: {type: string, format: password}, display_name: {type: string}}}
+    LoginRequest: {type: object, required: [email, password], properties: {email: {type: string, format: email}, password: {type: string, format: password}, client_id: {type: string}}}
+    TokenRequest: {type: object, required: [token], properties: {token: {type: string}}}
+    AuthorizeRequest: {type: object, required: [client_id, redirect_uri, response_type, scope, state, code_challenge, code_challenge_method, approve], properties: {client_id: {type: string}, redirect_uri: {type: string, format: uri}, response_type: {const: code}, scope: {type: string}, state: {type: string}, code_challenge: {type: string}, code_challenge_method: {const: S256}, approve: {type: boolean}}}
   responses:
-    Error:
-      description: Error response
-      content:
-        application/json:
-          schema:
-            type: object
-            required: [error]
-            properties: { error: { type: string } }
+    Error: {description: Error response, content: {application/json: {schema: {type: object, required: [error], properties: {error: {type: string}}}}}}
