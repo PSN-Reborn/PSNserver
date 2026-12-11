@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/PSN-Reborn/PSNserver/internal/compat"
-	"github.com/PSN-Reborn/PSNserver/internal/realtime"
 )
 
 const (
@@ -158,12 +157,6 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 		}
 	}()
 	var jid string
-	var presence *realtime.Client
-	defer func() {
-		if presence != nil {
-			s.hub.Disconnect(presence)
-		}
-	}()
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Minute))
 		limit.N = 24 << 10
@@ -171,32 +164,8 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 		if decoder.Decode(&stanza) != nil || stanza.XMLName.Space != xmppClient || !s.nativeXMPPAccountActive(id) {
 			return
 		}
-		switch {
-		case stanza.XMLName.Local == "iq":
-			if !s.nativeXMPPIQ(conn, stanza, id, &jid) {
-				return
-			}
-		case jid != "" && stanza.XMLName.Local == "presence" && stanza.Type == "" && presence == nil:
-			presence = s.hub.Connect(id.AccountID)
-			if presence == nil {
-				return
-			}
-			go drainNativePresence(ctx, presence)
-		case stanza.XMLName.Local == "presence" && stanza.Type == "unavailable" && presence != nil:
-			s.hub.Disconnect(presence)
-			presence = nil
-		}
-	}
-}
-
-func drainNativePresence(ctx context.Context, client *realtime.Client) {
-	for {
-		select {
-		case <-ctx.Done():
+		if stanza.XMLName.Local == "iq" && !s.nativeXMPPIQ(conn, stanza, id, &jid) {
 			return
-		case <-client.Done():
-			return
-		case <-client.Events():
 		}
 	}
 }

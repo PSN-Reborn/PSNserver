@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -12,6 +13,7 @@ import (
 	"encoding/pem"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	"github.com/PSN-Reborn/PSNserver/internal/auth"
+	"github.com/PSN-Reborn/PSNserver/internal/compat"
 	"github.com/PSN-Reborn/PSNserver/internal/config"
 	"github.com/PSN-Reborn/PSNserver/internal/database"
 	"github.com/coder/websocket"
@@ -136,6 +139,49 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if ticket.Code != 200 || ticket.Header().Get("X-I-5-Status") != "OK" {
 			t.Fatalf("native sign-in: %d %v", ticket.Code, ticket.Header())
 		}
+		signer, err := compat.LoadNativeTicketSigner(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Run("XMPP bind and roster", func(t *testing.T) {
+			s := &server{db: pool, shutdown: ctx}
+			client, peer := net.Pipe()
+			defer client.Close()
+			go s.serveNativeXMPP(peer, signer)
+			if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			reader := bufio.NewReader(client)
+			exchange := func(input, suffix string) string {
+				t.Helper()
+				if _, err := io.WriteString(client, input); err != nil {
+					t.Fatal(err)
+				}
+				var output strings.Builder
+				for !strings.HasSuffix(output.String(), suffix) {
+					ch, err := reader.ReadByte()
+					if err != nil {
+						t.Fatalf("reading XMPP response %q: %v", output.String(), err)
+					}
+					output.WriteByte(ch)
+				}
+				return output.String()
+			}
+			const start = `<stream:stream xmlns="jabber:client" xmlns:stream="http://etherx.jabber.org/streams">`
+			if got := exchange(start, `</stream:features>`); !strings.Contains(got, "I5R-TICKET-AUTH") {
+				t.Fatal(got)
+			}
+			if got := exchange(`<auth xmlns="`+xmppSASL+`" mechanism="I5R-TICKET-AUTH">`+base64.StdEncoding.EncodeToString(ticket.Body.Bytes())+`</auth>`, `/>`); !strings.HasPrefix(got, "<success ") {
+				t.Fatal(got)
+			}
+			exchange(start, `</stream:features>`)
+			if got := exchange(`<iq type="set" id="bind"><bind xmlns="`+xmppBind+`"><resource>ps3</resource></bind></iq>`, `</iq>`); !strings.Contains(got, onlineID+"@us.np.np.playstation.net/ps3") {
+				t.Fatal(got)
+			}
+			if got := exchange(`<iq type="get" id="friends"><query xmlns="`+xmppRoster+`"/></iq>`, `</iq>`); !strings.Contains(got, `<query xmlns="jabber:iq:roster"></query>`) {
+				t.Fatal(got)
+			}
+		})
 		readProfile := func(raw []byte) *httptest.ResponseRecorder {
 			return post("/basic_view/sec/get_self_profile", "text/xml", "<profile><ticket>"+base64.StdEncoding.EncodeToString(raw)+"</ticket></profile>", true)
 		}
