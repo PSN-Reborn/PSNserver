@@ -18,7 +18,14 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	var level slog.Level
+	if value := os.Getenv("PSN_LOG_LEVEL"); value != "" {
+		if err := level.UnmarshalText([]byte(value)); err != nil {
+			fmt.Fprintln(os.Stderr, "invalid PSN_LOG_LEVEL")
+			os.Exit(1)
+		}
+	}
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	if err := run(logger); err != nil {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)

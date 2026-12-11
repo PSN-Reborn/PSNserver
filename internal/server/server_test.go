@@ -378,5 +378,24 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	request("POST", "/v1/auth/recovery/complete", "", reset, 204)
 	request("GET", "/v1/profile", beforeRecovery["access_token"].(string), nil, 401)
 	request("POST", "/v1/auth/recovery/complete", "", reset, 400)
-	request("POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "recovered password"}, 200)
+	adminLogin := request("POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "recovered password"}, 200)
+	adminToken := adminLogin["access_token"].(string)
+	moderationPath := "/v1/admin/users/" + otherAccount["id"].(string) + "/status"
+	decision := map[string]string{"status": "suspended", "reason": "integration test"}
+	request("PATCH", moderationPath, adminToken, decision, 403)
+	if _, err := pool.Exec(ctx, `UPDATE users SET administrator=true WHERE email_normalized=$1`, email); err != nil {
+		t.Fatal(err)
+	}
+	targetLogin := request("POST", "/v1/auth/login", "", map[string]string{"email": otherEmail, "password": "strong test password"}, 200)
+	request("PATCH", moderationPath, adminToken, decision, 204)
+	request("PATCH", moderationPath, adminToken, decision, 204)
+	request("GET", "/v1/profile", targetLogin["access_token"].(string), nil, 401)
+	request("POST", "/v1/auth/login", "", map[string]string{"email": otherEmail, "password": "strong test password"}, 401)
+	decision["status"] = "active"
+	request("PATCH", moderationPath, adminToken, decision, 204)
+	request("GET", "/v1/profile", targetLogin["access_token"].(string), nil, 401)
+	var audited int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM moderation_actions WHERE target_id=$1`, otherAccount["id"]).Scan(&audited); err != nil || audited != 2 {
+		t.Fatalf("expected two audited status changes, got %d: %v", audited, err)
+	}
 }

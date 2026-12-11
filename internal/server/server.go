@@ -35,6 +35,7 @@ type server struct {
 	socketSlots      chan struct{}
 	mail             mailer.SMTP
 	recoveryRequests chan string
+	requestMetrics requestMetrics
 }
 type registerRequest struct {
 	OnlineID    string `json:"online_id"`
@@ -68,6 +69,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
+	mux.HandleFunc("GET /metrics", s.metrics)
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("GET /v1/status", s.status)
 	mux.HandleFunc("PATCH /v1/admin/users/{id}/status", s.moderateAccount)
@@ -107,7 +109,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	mux.HandleFunc("GET /v1/realtime", s.realtime)
 	mux.HandleFunc("GET /v1/presence/{id}", s.presence)
 	mux.HandleFunc("DELETE /v1/blocks/{id}", s.unblockUser)
-	return requestLimit(limitRequests(mux)), nil
+	return s.requestMetrics.observe(logger, requestLimit(limitRequests(mux))), nil
 }
 
 func requestLimit(next http.Handler) http.Handler { return http.MaxBytesHandler(next, 1<<20) }

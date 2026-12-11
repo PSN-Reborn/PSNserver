@@ -44,4 +44,6 @@ Docker image, Compose local PostgreSQL stack, tagged release packaging, checksum
 
 Migration 008 adds email verification and verified-account password recovery. SMTP implicit TLS delivery, asynchronous recovery lookup, one-use tokens, session revocation, and Windows/Linux portable smoke workflows added. Hosted verification pending.
 
+Migration 009 adds audited administrator moderation, account epochs for OAuth/session invalidation, loopback Prometheus metrics, and configurable structured log level. Hosted verification pending.
+
 Device authorization, client scopes, profile writes/search, friends, blocks, presence, messaging, trophies, admin, email workflows, WebSocket, OpenAPI, Docker release packaging, Windows runtime smoke test, and full two-user integration test.
