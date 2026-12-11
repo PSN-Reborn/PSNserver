@@ -38,8 +38,14 @@ type loginRequest struct {
 	Password string `json:"password"`
 	ClientID string `json:"client_id"`
 }
-type profileUpdateRequest struct { DisplayName string `json:"display_name"`; Description string `json:"description"`; Privacy string `json:"privacy"` }
-type friendRequest struct { OnlineID string `json:"online_id"` }
+type profileUpdateRequest struct {
+	DisplayName string `json:"display_name"`
+	Description string `json:"description"`
+	Privacy     string `json:"privacy"`
+}
+type friendRequest struct {
+	OnlineID string `json:"online_id"`
+}
 
 func New(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	dummyHash, err := auth.HashPassword("unmatchable dummy verification value")
@@ -208,136 +214,362 @@ func (s *server) profile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"online_id": onlineID, "display_name": displayName, "description": description, "created_at": created})
 }
 func (s *server) updateProfile(w http.ResponseWriter, r *http.Request) {
-	id, ok := s.authenticate(r); if !ok { writeError(w, 401, "invalid session"); return }
-	var request profileUpdateRequest; if !decodeJSON(w, r, &request) { return }
+	id, ok := s.authenticate(r)
+	if !ok {
+		writeError(w, 401, "invalid session")
+		return
+	}
+	var request profileUpdateRequest
+	if !decodeJSON(w, r, &request) {
+		return
+	}
 	request.DisplayName = strings.TrimSpace(request.DisplayName)
-	if request.DisplayName == "" || len(request.DisplayName) > 64 || len(request.Description) > 500 || (request.Privacy != "public" && request.Privacy != "friends" && request.Privacy != "private") { writeError(w, 400, "invalid profile fields"); return }
+	if request.DisplayName == "" || len(request.DisplayName) > 64 || len(request.Description) > 500 || (request.Privacy != "public" && request.Privacy != "friends" && request.Privacy != "private") {
+		writeError(w, 400, "invalid profile fields")
+		return
+	}
 	_, err := s.db.Exec(r.Context(), `WITH updated AS (UPDATE users SET display_name=$1 WHERE id=$2 RETURNING id) UPDATE profiles SET description=$3, privacy=$4, updated_at=now() WHERE user_id IN (SELECT id FROM updated)`, request.DisplayName, id, request.Description, request.Privacy)
-	if err != nil { writeError(w, 500, "could not update profile"); return }
+	if err != nil {
+		writeError(w, 500, "could not update profile")
+		return
+	}
 	s.profile(w, r)
 }
 func (s *server) searchUsers(w http.ResponseWriter, r *http.Request) {
-	viewer, ok := s.authenticate(r); if !ok { writeError(w, 401, "invalid session"); return }
-	query := strings.TrimSpace(r.URL.Query().Get("q")); if len(query) < 1 || len(query) > 16 { writeError(w, 400, "invalid search query"); return }
-	rows, err := s.db.Query(r.Context(), `SELECT u.id, u.online_id, u.display_name, u.created_at FROM users u JOIN profiles p ON p.user_id=u.id WHERE starts_with(u.online_id_normalized,$1) AND u.status='active' AND (u.id=$2 OR p.privacy='public' OR (p.privacy='friends' AND EXISTS (SELECT 1 FROM friendships WHERE user_id=$2 AND friend_id=u.id))) AND NOT EXISTS (SELECT 1 FROM blocked_users WHERE (blocker_id=$2 AND blocked_id=u.id) OR (blocked_id=$2 AND blocker_id=u.id)) ORDER BY u.online_id_normalized LIMIT 25`, strings.ToLower(query),viewer)
-	if err != nil { writeError(w, 500, "search failed"); return }; defer rows.Close()
-	users := make([]map[string]any, 0); for rows.Next() { var id, onlineID, displayName string; var created time.Time; if err := rows.Scan(&id,&onlineID,&displayName,&created); err != nil { writeError(w,500,"search failed"); return }; users = append(users,map[string]any{"id":id,"online_id":onlineID,"display_name":displayName,"created_at":created}) }
-	if err := rows.Err(); err != nil { writeError(w,500,"search failed"); return }; writeJSON(w,200,map[string]any{"users":users})
+	viewer, ok := s.authenticate(r)
+	if !ok {
+		writeError(w, 401, "invalid session")
+		return
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(query) < 1 || len(query) > 16 {
+		writeError(w, 400, "invalid search query")
+		return
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT u.id, u.online_id, u.display_name, u.created_at FROM users u JOIN profiles p ON p.user_id=u.id WHERE starts_with(u.online_id_normalized,$1) AND u.status='active' AND (u.id=$2 OR p.privacy='public' OR (p.privacy='friends' AND EXISTS (SELECT 1 FROM friendships WHERE user_id=$2 AND friend_id=u.id))) AND NOT EXISTS (SELECT 1 FROM blocked_users WHERE (blocker_id=$2 AND blocked_id=u.id) OR (blocked_id=$2 AND blocker_id=u.id)) ORDER BY u.online_id_normalized LIMIT 25`, strings.ToLower(query), viewer)
+	if err != nil {
+		writeError(w, 500, "search failed")
+		return
+	}
+	defer rows.Close()
+	users := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, onlineID, displayName string
+		var created time.Time
+		if err := rows.Scan(&id, &onlineID, &displayName, &created); err != nil {
+			writeError(w, 500, "search failed")
+			return
+		}
+		users = append(users, map[string]any{"id": id, "online_id": onlineID, "display_name": displayName, "created_at": created})
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, 500, "search failed")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"users": users})
 }
 func (s *server) sendFriendRequest(w http.ResponseWriter, r *http.Request) {
-	id, ok := s.authenticate(r); if !ok { writeError(w,401,"invalid session"); return }; var request friendRequest; if !decodeJSON(w,r,&request) { return }; request.OnlineID = strings.TrimSpace(request.OnlineID)
-	var target string; err := s.db.QueryRow(r.Context(), `SELECT id FROM users WHERE online_id_normalized=$1 AND status='active'`, strings.ToLower(request.OnlineID)).Scan(&target); if err != nil { writeError(w,404,"user not found"); return }; if target == id { writeError(w,400,"cannot add yourself"); return }
-	tx, err := s.db.Begin(r.Context()); if err != nil { writeError(w,500,"could not create request"); return }; defer tx.Rollback(context.Background())
-	if err := lockSocialPair(r.Context(),tx,id,target); err != nil { writeError(w,500,"could not lock relationship"); return }
-	var blocked bool; if err = tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM blocked_users WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1))`,id,target).Scan(&blocked); err != nil || blocked { writeError(w,403,"friend request not allowed"); return }
-	var already bool; if err = tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1))`,id,target).Scan(&already); err != nil || already { writeError(w,409,"users are already friends"); return }
-	requestID, err := auth.NewID(); if err != nil { writeError(w,500,"could not create request"); return }
-	result,err := tx.Exec(r.Context(), `INSERT INTO friend_requests(id,sender_id,recipient_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,requestID,id,target)
-	if err != nil { writeError(w,500,"could not create request"); return }
-	if result.RowsAffected()!=1 { writeError(w,409,"request already exists"); return }
-	if err := tx.Commit(r.Context()); err != nil { writeError(w,500,"could not commit request"); return }; writeJSON(w,201,map[string]string{"id":requestID})
+	id, ok := s.authenticate(r)
+	if !ok {
+		writeError(w, 401, "invalid session")
+		return
+	}
+	var request friendRequest
+	if !decodeJSON(w, r, &request) {
+		return
+	}
+	request.OnlineID = strings.TrimSpace(request.OnlineID)
+	var target string
+	err := s.db.QueryRow(r.Context(), `SELECT id FROM users WHERE online_id_normalized=$1 AND status='active'`, strings.ToLower(request.OnlineID)).Scan(&target)
+	if err != nil {
+		writeError(w, 404, "user not found")
+		return
+	}
+	if target == id {
+		writeError(w, 400, "cannot add yourself")
+		return
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		writeError(w, 500, "could not create request")
+		return
+	}
+	defer tx.Rollback(context.Background())
+	if err := lockSocialPair(r.Context(), tx, id, target); err != nil {
+		writeError(w, 500, "could not lock relationship")
+		return
+	}
+	var blocked bool
+	if err = tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM blocked_users WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1))`, id, target).Scan(&blocked); err != nil || blocked {
+		writeError(w, 403, "friend request not allowed")
+		return
+	}
+	var already bool
+	if err = tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1))`, id, target).Scan(&already); err != nil || already {
+		writeError(w, 409, "users are already friends")
+		return
+	}
+	requestID, err := auth.NewID()
+	if err != nil {
+		writeError(w, 500, "could not create request")
+		return
+	}
+	result, err := tx.Exec(r.Context(), `INSERT INTO friend_requests(id,sender_id,recipient_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, requestID, id, target)
+	if err != nil {
+		writeError(w, 500, "could not create request")
+		return
+	}
+	if result.RowsAffected() != 1 {
+		writeError(w, 409, "request already exists")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, 500, "could not commit request")
+		return
+	}
+	writeJSON(w, 201, map[string]string{"id": requestID})
 }
 func (s *server) listFriendRequests(w http.ResponseWriter, r *http.Request) {
-	id,ok := s.authenticate(r)
-	if !ok { writeError(w,401,"invalid session"); return }
-	direction := r.URL.Query().Get("direction")
-	if direction=="" { direction="incoming" }
-	if direction!="incoming" && direction!="outgoing" { writeError(w,400,"invalid direction"); return }
-	rows,err := s.db.Query(r.Context(),`SELECT f.id,u.online_id,u.display_name,f.created_at FROM friend_requests f JOIN users u ON u.id=CASE WHEN $2='incoming' THEN f.sender_id ELSE f.recipient_id END WHERE (CASE WHEN $2='incoming' THEN f.recipient_id ELSE f.sender_id END)=$1 ORDER BY f.id LIMIT 100`,id,direction)
-	if err!=nil { writeError(w,500,"could not list requests"); return }
-	defer rows.Close()
-	result := make([]map[string]any,0)
-	for rows.Next() {
-		var requestID,onlineID,name string
-		var created time.Time
-		if err := rows.Scan(&requestID,&onlineID,&name,&created); err!=nil { writeError(w,500,"could not list requests"); return }
-		result=append(result,map[string]any{"id":requestID,"online_id":onlineID,"display_name":name,"created_at":created})
+	id, ok := s.authenticate(r)
+	if !ok {
+		writeError(w, 401, "invalid session")
+		return
 	}
-	if err := rows.Err(); err!=nil { writeError(w,500,"could not list requests"); return }
-	writeJSON(w,200,map[string]any{"requests":result})
+	direction := r.URL.Query().Get("direction")
+	if direction == "" {
+		direction = "incoming"
+	}
+	if direction != "incoming" && direction != "outgoing" {
+		writeError(w, 400, "invalid direction")
+		return
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT f.id,u.online_id,u.display_name,f.created_at FROM friend_requests f JOIN users u ON u.id=CASE WHEN $2='incoming' THEN f.sender_id ELSE f.recipient_id END WHERE (CASE WHEN $2='incoming' THEN f.recipient_id ELSE f.sender_id END)=$1 ORDER BY f.id LIMIT 100`, id, direction)
+	if err != nil {
+		writeError(w, 500, "could not list requests")
+		return
+	}
+	defer rows.Close()
+	result := make([]map[string]any, 0)
+	for rows.Next() {
+		var requestID, onlineID, name string
+		var created time.Time
+		if err := rows.Scan(&requestID, &onlineID, &name, &created); err != nil {
+			writeError(w, 500, "could not list requests")
+			return
+		}
+		result = append(result, map[string]any{"id": requestID, "online_id": onlineID, "display_name": name, "created_at": created})
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, 500, "could not list requests")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"requests": result})
 }
 func (s *server) acceptFriendRequest(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.authenticate(r)
-	if !ok { writeError(w,401,"invalid session"); return }
+	if !ok {
+		writeError(w, 401, "invalid session")
+		return
+	}
 	requestID := r.PathValue("id")
-	if !validUserID(requestID) { writeError(w,400,"invalid request ID"); return }
+	if !validUserID(requestID) {
+		writeError(w, 400, "invalid request ID")
+		return
+	}
 	tx, err := s.db.Begin(r.Context())
-	if err != nil { writeError(w,500,"could not accept request"); return }
+	if err != nil {
+		writeError(w, 500, "could not accept request")
+		return
+	}
 	defer tx.Rollback(context.Background())
 	var sender string
-	if err := tx.QueryRow(r.Context(),`SELECT sender_id FROM friend_requests WHERE id=$1 AND recipient_id=$2`,requestID,id).Scan(&sender); err != nil { writeError(w,404,"request not found"); return }
-	if err := lockSocialPair(r.Context(),tx,id,sender); err != nil { writeError(w,500,"could not lock relationship"); return }
-	var allowed bool
-	if err := tx.QueryRow(r.Context(),`SELECT EXISTS(SELECT 1 FROM friend_requests WHERE id=$1 AND recipient_id=$2) AND NOT EXISTS(SELECT 1 FROM blocked_users WHERE (blocker_id=$2 AND blocked_id=$3) OR (blocker_id=$3 AND blocked_id=$2))`,requestID,id,sender).Scan(&allowed); err != nil { writeError(w,500,"could not check relationship"); return }
-	if !allowed { writeError(w,409,"request no longer available"); return }
-	if _,err := tx.Exec(r.Context(),`INSERT INTO friendships(user_id,friend_id) VALUES($1,$2),($2,$1) ON CONFLICT DO NOTHING`,id,sender); err != nil { writeError(w,500,"could not accept request"); return }
-	if _,err := tx.Exec(r.Context(),`DELETE FROM friend_requests WHERE id=$1`,requestID); err != nil { writeError(w,500,"could not accept request"); return }
-	if err := tx.Commit(r.Context()); err != nil { writeError(w,500,"could not accept request"); return }
-	w.WriteHeader(204)
-}
-func (s *server) rejectFriendRequest(w http.ResponseWriter,r *http.Request) {
-	id,ok := s.authenticate(r)
-	if !ok { writeError(w,401,"invalid session"); return }
-	requestID := r.PathValue("id")
-	if !validUserID(requestID) { writeError(w,400,"invalid request ID"); return }
-	tx,err := s.db.Begin(r.Context())
-	if err!=nil { writeError(w,500,"could not remove request"); return }
-	defer tx.Rollback(context.Background())
-	var sender,recipient string
-	if err := tx.QueryRow(r.Context(),`SELECT sender_id,recipient_id FROM friend_requests WHERE id=$1 AND (sender_id=$2 OR recipient_id=$2)`,requestID,id).Scan(&sender,&recipient); err!=nil { writeError(w,404,"request not found"); return }
-	if err := lockSocialPair(r.Context(),tx,sender,recipient); err!=nil { writeError(w,500,"could not lock relationship"); return }
-	result,err := tx.Exec(r.Context(),`DELETE FROM friend_requests WHERE id=$1`,requestID)
-	if err!=nil { writeError(w,500,"could not remove request"); return }
-	if result.RowsAffected()!=1 { writeError(w,404,"request not found"); return }
-	if err := tx.Commit(r.Context()); err!=nil { writeError(w,500,"could not commit removal"); return }
-	w.WriteHeader(204)
-}
-func (s *server) listFriends(w http.ResponseWriter,r *http.Request) {
-	id,ok := s.authenticate(r)
-	if !ok { writeError(w,401,"invalid session"); return }
-	rows,err := s.db.Query(r.Context(),`SELECT u.id,u.online_id,u.display_name FROM friendships f JOIN users u ON u.id=f.friend_id WHERE f.user_id=$1 AND u.status='active' ORDER BY u.id LIMIT 100`,id)
-	if err!=nil { writeError(w,500,"could not list friends"); return }
-	defer rows.Close()
-	result := make([]map[string]string,0)
-	for rows.Next() {
-		var uid,onlineID,name string
-		if err := rows.Scan(&uid,&onlineID,&name); err!=nil { writeError(w,500,"could not list friends"); return }
-		result=append(result,map[string]string{"id":uid,"online_id":onlineID,"display_name":name})
+	if err := tx.QueryRow(r.Context(), `SELECT sender_id FROM friend_requests WHERE id=$1 AND recipient_id=$2`, requestID, id).Scan(&sender); err != nil {
+		writeError(w, 404, "request not found")
+		return
 	}
-	if err := rows.Err(); err!=nil { writeError(w,500,"could not list friends"); return }
-	writeJSON(w,200,map[string]any{"friends":result})
-}
-func (s *server) removeFriend(w http.ResponseWriter,r *http.Request) {
-	id,ok := s.authenticate(r)
-	if !ok { writeError(w,401,"invalid session"); return }
-	target := r.PathValue("id")
-	if !validUserID(target) { writeError(w,400,"invalid user ID"); return }
-	tx,err := s.db.Begin(r.Context())
-	if err!=nil { writeError(w,500,"could not remove friendship"); return }
-	defer tx.Rollback(context.Background())
-	if err := lockSocialPair(r.Context(),tx,id,target); err!=nil { writeError(w,500,"could not lock relationship"); return }
-	result,err := tx.Exec(r.Context(),`DELETE FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)`,id,target)
-	if err!=nil { writeError(w,500,"could not remove friendship"); return }
-	if result.RowsAffected()==0 { writeError(w,404,"friendship not found"); return }
-	if err := tx.Commit(r.Context()); err!=nil { writeError(w,500,"could not commit removal"); return }
+	if err := lockSocialPair(r.Context(), tx, id, sender); err != nil {
+		writeError(w, 500, "could not lock relationship")
+		return
+	}
+	var allowed bool
+	if err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM friend_requests WHERE id=$1 AND recipient_id=$2) AND NOT EXISTS(SELECT 1 FROM blocked_users WHERE (blocker_id=$2 AND blocked_id=$3) OR (blocker_id=$3 AND blocked_id=$2))`, requestID, id, sender).Scan(&allowed); err != nil {
+		writeError(w, 500, "could not check relationship")
+		return
+	}
+	if !allowed {
+		writeError(w, 409, "request no longer available")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `INSERT INTO friendships(user_id,friend_id) VALUES($1,$2),($2,$1) ON CONFLICT DO NOTHING`, id, sender); err != nil {
+		writeError(w, 500, "could not accept request")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `DELETE FROM friend_requests WHERE id=$1`, requestID); err != nil {
+		writeError(w, 500, "could not accept request")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, 500, "could not accept request")
+		return
+	}
 	w.WriteHeader(204)
 }
-func (s *server) blockUser(w http.ResponseWriter,r *http.Request) {
-	id,ok := s.authenticate(r)
-	if !ok { writeError(w,401,"invalid session"); return }
-	target := r.PathValue("id")
-	if !validUserID(target) || target==id { writeError(w,400,"invalid block target"); return }
-	tx,err := s.db.Begin(r.Context())
-	if err!=nil { writeError(w,500,"could not block user"); return }
+func (s *server) rejectFriendRequest(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.authenticate(r)
+	if !ok {
+		writeError(w, 401, "invalid session")
+		return
+	}
+	requestID := r.PathValue("id")
+	if !validUserID(requestID) {
+		writeError(w, 400, "invalid request ID")
+		return
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		writeError(w, 500, "could not remove request")
+		return
+	}
 	defer tx.Rollback(context.Background())
-	if err := lockSocialPair(r.Context(),tx,id,target); err!=nil { writeError(w,500,"could not lock relationship"); return }
-	if _,err := tx.Exec(r.Context(),`INSERT INTO blocked_users(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING`,id,target); err!=nil { writeError(w,500,"could not block user"); return }
-	if _,err := tx.Exec(r.Context(),`DELETE FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)`,id,target); err!=nil { writeError(w,500,"could not remove friendship"); return }
-	if _,err := tx.Exec(r.Context(),`DELETE FROM friend_requests WHERE (sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1)`,id,target); err!=nil { writeError(w,500,"could not remove requests"); return }
-	if err := tx.Commit(r.Context()); err!=nil { writeError(w,500,"could not commit block"); return }
+	var sender, recipient string
+	if err := tx.QueryRow(r.Context(), `SELECT sender_id,recipient_id FROM friend_requests WHERE id=$1 AND (sender_id=$2 OR recipient_id=$2)`, requestID, id).Scan(&sender, &recipient); err != nil {
+		writeError(w, 404, "request not found")
+		return
+	}
+	if err := lockSocialPair(r.Context(), tx, sender, recipient); err != nil {
+		writeError(w, 500, "could not lock relationship")
+		return
+	}
+	result, err := tx.Exec(r.Context(), `DELETE FROM friend_requests WHERE id=$1`, requestID)
+	if err != nil {
+		writeError(w, 500, "could not remove request")
+		return
+	}
+	if result.RowsAffected() != 1 {
+		writeError(w, 404, "request not found")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, 500, "could not commit removal")
+		return
+	}
 	w.WriteHeader(204)
 }
-func (s *server) unblockUser(w http.ResponseWriter,r *http.Request){id,ok:=s.authenticate(r);if !ok{writeError(w,401,"invalid session");return};result,err:=s.db.Exec(r.Context(),`DELETE FROM blocked_users WHERE blocker_id=$1 AND blocked_id=$2`,id,r.PathValue("id"));if err!=nil||result.RowsAffected()!=1{writeError(w,404,"block not found");return};w.WriteHeader(204)}
+func (s *server) listFriends(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.authenticate(r)
+	if !ok {
+		writeError(w, 401, "invalid session")
+		return
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT u.id,u.online_id,u.display_name FROM friendships f JOIN users u ON u.id=f.friend_id WHERE f.user_id=$1 AND u.status='active' ORDER BY u.id LIMIT 100`, id)
+	if err != nil {
+		writeError(w, 500, "could not list friends")
+		return
+	}
+	defer rows.Close()
+	result := make([]map[string]string, 0)
+	for rows.Next() {
+		var uid, onlineID, name string
+		if err := rows.Scan(&uid, &onlineID, &name); err != nil {
+			writeError(w, 500, "could not list friends")
+			return
+		}
+		result = append(result, map[string]string{"id": uid, "online_id": onlineID, "display_name": name})
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, 500, "could not list friends")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"friends": result})
+}
+func (s *server) removeFriend(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.authenticate(r)
+	if !ok {
+		writeError(w, 401, "invalid session")
+		return
+	}
+	target := r.PathValue("id")
+	if !validUserID(target) {
+		writeError(w, 400, "invalid user ID")
+		return
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		writeError(w, 500, "could not remove friendship")
+		return
+	}
+	defer tx.Rollback(context.Background())
+	if err := lockSocialPair(r.Context(), tx, id, target); err != nil {
+		writeError(w, 500, "could not lock relationship")
+		return
+	}
+	result, err := tx.Exec(r.Context(), `DELETE FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)`, id, target)
+	if err != nil {
+		writeError(w, 500, "could not remove friendship")
+		return
+	}
+	if result.RowsAffected() == 0 {
+		writeError(w, 404, "friendship not found")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, 500, "could not commit removal")
+		return
+	}
+	w.WriteHeader(204)
+}
+func (s *server) blockUser(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.authenticate(r)
+	if !ok {
+		writeError(w, 401, "invalid session")
+		return
+	}
+	target := r.PathValue("id")
+	if !validUserID(target) || target == id {
+		writeError(w, 400, "invalid block target")
+		return
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		writeError(w, 500, "could not block user")
+		return
+	}
+	defer tx.Rollback(context.Background())
+	if err := lockSocialPair(r.Context(), tx, id, target); err != nil {
+		writeError(w, 500, "could not lock relationship")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `INSERT INTO blocked_users(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, id, target); err != nil {
+		writeError(w, 500, "could not block user")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `DELETE FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)`, id, target); err != nil {
+		writeError(w, 500, "could not remove friendship")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `DELETE FROM friend_requests WHERE (sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1)`, id, target); err != nil {
+		writeError(w, 500, "could not remove requests")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, 500, "could not commit block")
+		return
+	}
+	w.WriteHeader(204)
+}
+func (s *server) unblockUser(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.authenticate(r)
+	if !ok {
+		writeError(w, 401, "invalid session")
+		return
+	}
+	result, err := s.db.Exec(r.Context(), `DELETE FROM blocked_users WHERE blocker_id=$1 AND blocked_id=$2`, id, r.PathValue("id"))
+	if err != nil || result.RowsAffected() != 1 {
+		writeError(w, 404, "block not found")
+		return
+	}
+	w.WriteHeader(204)
+}
 func (s *server) authenticate(r *http.Request) (string, bool) {
 	token := bearer(r)
 	if token == "" {
