@@ -1,0 +1,82 @@
+openapi: 3.1.0
+info:
+  title: PSN Reborn Server API
+  version: 0.1.0
+  description: Versioned identity and profile API. Unimplemented domains are omitted.
+servers:
+  - url: http://127.0.0.1:8080
+paths:
+  /healthz:
+    get:
+      responses:
+        '200': { description: Process is running }
+  /readyz:
+    get:
+      responses:
+        '200': { description: Database is reachable and schema is current }
+        '503': { description: Dependency unavailable }
+  /v1/status:
+    get:
+      responses:
+        '200': { description: Service status }
+  /v1/auth/register:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201': { description: Account created }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/auth/login:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200': { description: Session created }
+        '401': { $ref: '#/components/responses/Error' }
+  /v1/auth/logout:
+    post:
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Session revoked }
+        '401': { $ref: '#/components/responses/Error' }
+  /v1/profile:
+    get:
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Authenticated user's profile }
+        '401': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  schemas:
+    RegisterRequest:
+      type: object
+      required: [online_id, email, password, display_name]
+      properties:
+        online_id: { type: string, minLength: 3, maxLength: 16, pattern: '^[A-Za-z][A-Za-z0-9_-]{2,15}$' }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 12, maxLength: 128, format: password }
+        display_name: { type: string, minLength: 1, maxLength: 64 }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, format: password }
+        client_id: { type: string, maxLength: 64 }
+  responses:
+    Error:
+      description: Error response
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties: { error: { type: string } }

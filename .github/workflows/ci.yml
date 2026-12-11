@@ -1,0 +1,32 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.6
+        env:
+          POSTGRES_USER: psn
+          POSTGRES_PASSWORD: psn
+          POSTGRES_DB: psnreborn
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready -U psn -d psnreborn"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - run: test -z "$(gofmt -l $(find . -name '*.go' -not -path './vendor/*'))"
+      - run: go vet ./...
+      - run: go test -race ./...
+        env:
+          PSN_DATABASE_URL: postgres://psn:psn@localhost:5432/psnreborn?sslmode=disable

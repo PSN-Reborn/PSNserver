@@ -1,0 +1,41 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"time"
+)
+
+type Config struct {
+	ListenAddr  string
+	DatabaseURL string
+	LogLevel    string
+	SessionTTL  time.Duration
+}
+
+func Load() (Config, error) {
+	c := Config{
+		ListenAddr:  envOr("PSN_LISTEN_ADDR", "127.0.0.1:8080"),
+		DatabaseURL: os.Getenv("PSN_DATABASE_URL"),
+		LogLevel:    envOr("PSN_LOG_LEVEL", "info"),
+		SessionTTL:  15 * time.Minute,
+	}
+	if c.DatabaseURL == "" {
+		return Config{}, errors.New("PSN_DATABASE_URL is required")
+	}
+	if value := os.Getenv("PSN_SESSION_TTL"); value != "" {
+		duration, err := time.ParseDuration(value)
+		if err != nil || duration < time.Minute || duration > time.Hour {
+			return Config{}, errors.New("PSN_SESSION_TTL must be between 1m and 1h")
+		}
+		c.SessionTTL = duration
+	}
+	return c, nil
+}
+
+func envOr(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
