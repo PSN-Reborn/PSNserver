@@ -22,4 +22,4 @@ Normal startup checks schema without changing it. Ctrl+C performs graceful shutd
 
 ## Verification
 
-GitHub-hosted Actions run formatting, `go vet`, PostgreSQL integration tests, race tests, cross-builds, and portable Windows/Linux smoke tests. Local Go compilation is intentionally not part of workflow. Tagged releases use `.github/workflows/release.yml`; maintainer must push a semantic `v*.*.*` tag.
+GitHub-hosted Actions run formatting, `go vet`, PostgreSQL integration tests, race tests, cross-builds, and portable Windows/Linux smoke tests. Local Go compilation is intentionally not part of workflow. Tags matching `v*.*.*` trigger publication after portable smoke tests pass. See [verification evidence and limits](docs/PROGRESS.md).
