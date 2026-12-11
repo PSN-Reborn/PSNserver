@@ -13,12 +13,15 @@ Bearer tokens are opaque, short-lived, and stored only as SHA-256 verifiers. Ref
 
 ## OAuth and device authorization
 
-- `POST /v1/oauth/authorize`: authenticated approval or denial with PKCE S256.
+- `GET /v1/oauth/authorize`: validates PKCE request and renders browser consent form.
+- `POST /v1/oauth/authorize`: JSON first-party approval, or same-origin form submission with account credentials and explicit approval/denial.
 - `POST /v1/oauth/token`: authorization-code, refresh-token, and RFC 8628 device-code grants.
 - `POST /v1/oauth/revoke`: client-authenticated token revocation.
 - `POST /v1/oauth/device/authorize`, `GET/POST /v1/oauth/device/consent`.
 
 OAuth client metadata is PostgreSQL-owned. Redirect URIs match exactly. Confidential clients use HTTP Basic authentication. Public clients omit secret and require PKCE. Scopes: `profile`, `friends`, `messages`, `trophies`.
+
+Browser clients must validate `state` after callback. Server emits `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and restrictive CSP on consent responses. Form POST requires matching `Origin` and account credentials.
 
 ## Social, messaging, trophies, realtime
 
