@@ -20,13 +20,17 @@ type SMTP struct {
 
 // Send uses implicit TLS and never falls back to a plaintext connection.
 func (s SMTP) Send(ctx context.Context, address, subject, body string) error {
+	return s.send(ctx, address, subject, body, &tls.Config{MinVersion: tls.VersionTLS12})
+}
+
+func (s SMTP) send(ctx context.Context, address, subject, body string, config *tls.Config) error {
 	host, _, err := net.SplitHostPort(s.Address)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	dialer := tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}}
+	dialer := tls.Dialer{Config: config}
 	conn, err := dialer.DialContext(ctx, "tcp", s.Address)
 	if err != nil {
 		return err
