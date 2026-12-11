@@ -1,32 +1,38 @@
 # API
 
-Implemented endpoints are defined in `api/openapi.yaml`:
+Canonical contract: `api/openapi.yaml`. All JSON endpoints reject unknown fields and require `Content-Type: application/json`; OAuth token endpoints require `application/x-www-form-urlencoded`.
 
-- `GET /healthz`
-- `GET /readyz`
-- `GET /v1/status`
-- `POST /v1/auth/register`
-- `POST /v1/auth/login`
-- `POST /v1/auth/logout`
-- `GET /v1/profile`
+## Authentication and accounts
 
-Additional implemented routes (OpenAPI expansion pending):
+- `POST /v1/auth/register`, `POST /v1/auth/login`, `POST /v1/auth/logout`
+- `POST /v1/auth/refresh`, `DELETE /v1/sessions`, `POST /v1/auth/password`
+- `POST /v1/auth/email/verify`, `POST /v1/auth/email/resend`
+- `POST /v1/auth/recovery/request`, `POST /v1/auth/recovery/complete`
 
-- `PATCH /v1/profile`: display_name, description (500 bytes maximum), privacy (`public`, `friends`, `private`); atomic update.
-- `GET /v1/users/search?q=prefix`: authenticated, up to 25 privacy-filtered results.
-- `POST /v1/friends/requests`: online_id; creates one request per unordered pair, duplicates return 409.
-- `GET /v1/friends/requests?direction=incoming|outgoing&after=uuid`: up to 100 rows ordered by ID.
-- `POST /v1/friends/requests/{id}/accept`: recipient only; creates symmetric friendship.
-- `DELETE /v1/friends/requests/{id}`: recipient rejects or sender cancels.
-- `GET /v1/friends?after=uuid`: up to 100 friends ordered by ID.
-- `DELETE /v1/friends/{user_id}`: removes both directions.
-- `POST /v1/blocks/{user_id}`: blocks and removes requests/friendship transactionally.
-- `DELETE /v1/blocks/{user_id}`: unblocks.
-- `GET /v1/blocks?after=uuid`: up to 100 blocked users ordered by ID.
-- `POST /v1/auth/refresh`: rotates refresh credential; replay revokes session family.
-- `DELETE /v1/sessions`: revokes all authenticated user's sessions.
-- `POST /v1/auth/password`: current_password and new_password; revokes all sessions including caller on success.
+Bearer tokens are opaque, short-lived, and stored only as SHA-256 verifiers. Refresh credentials rotate; replay revokes session family. Password changes, recovery, moderation, and account status changes revoke sessions.
 
-For UUID-ordered lists, request the next page using the last returned ID as `after`; stop at an empty page. Lists do not provide snapshot isolation across requests. Social realtime notifications remain unimplemented.
+## OAuth and device authorization
 
-Bearer tokens belong in `Authorization: Bearer <token>`. Registration requires Online ID 3–16 characters, letter first, alphanumeric/underscore/hyphen, plus a 12–128 character password. Account and session errors do not expose sensitive database details.
+- `POST /v1/oauth/authorize`: authenticated approval or denial with PKCE S256.
+- `POST /v1/oauth/token`: authorization-code, refresh-token, and RFC 8628 device-code grants.
+- `POST /v1/oauth/revoke`: client-authenticated token revocation.
+- `POST /v1/oauth/device/authorize`, `GET/POST /v1/oauth/device/consent`.
+
+OAuth client metadata is PostgreSQL-owned. Redirect URIs match exactly. Confidential clients use HTTP Basic authentication. Public clients omit secret and require PKCE. Scopes: `profile`, `friends`, `messages`, `trophies`.
+
+## Social, messaging, trophies, realtime
+
+- Profile: `GET/PATCH /v1/profile`, `GET /v1/users/search`.
+- Social: friends, requests, blocks, privacy filtering, cursor pagination.
+- Messaging: `POST /v1/messages`, unread count, conversation history, recipient-only read state.
+- Trophies: `POST /v1/trophies/{game}/sync`, `GET /v1/trophies/{game}`.
+- Realtime: authenticated `GET /v1/realtime` using subprotocol `psn-reborn.v1`; `GET /v1/presence/{id}`.
+
+WebSocket queues are bounded. Presence is process-local and reflects active connections. Message and friend events use versioned JSON event envelopes.
+
+## Administration and operations
+
+- `PATCH /v1/admin/users/{id}/status`: active administrator moderation with reason audit.
+- `GET /healthz`, `GET /readyz`, `GET /metrics`.
+
+Metrics is loopback-only. Default bind address is `127.0.0.1:8080`; configure trusted reverse proxy and TLS outside server process before remote exposure.
