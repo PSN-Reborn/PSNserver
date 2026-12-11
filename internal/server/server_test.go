@@ -90,6 +90,44 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		t.Fatal("email leaked")
 	}
 	request("GET", "/v1/profile", "", nil, 401)
+	otherID, err := auth.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherOnlineID := "T" + otherID[:8]
+	otherEmail := otherID + "@example.test"
+	otherAccount := request("POST", "/v1/auth/register", "", map[string]string{"online_id": otherOnlineID, "email": otherEmail, "password": "strong test password", "display_name": "Second User"}, 201)
+	otherLogin := request("POST", "/v1/auth/login", "", map[string]string{"email": otherEmail, "password": "strong test password"}, 200)
+	otherToken := otherLogin["access_token"].(string)
+	friendRequest := request("POST", "/v1/friends/requests", token, map[string]string{"online_id": otherOnlineID}, 201)
+	request("POST", "/v1/friends/requests", token, map[string]string{"online_id": otherOnlineID}, 409)
+	request("POST", "/v1/friends/requests", otherToken, map[string]string{"online_id": onlineID}, 409)
+	requestPath := "/v1/friends/requests/" + friendRequest["id"].(string)
+	request("POST", requestPath+"/accept", token, nil, 404)
+	requests := request("GET", "/v1/friends/requests", otherToken, nil, 200)["requests"].([]any)
+	if len(requests) != 1 {
+		t.Fatal("incoming request missing")
+	}
+	request("POST", requestPath+"/accept", otherToken, nil, 204)
+	for _, session := range []string{token, otherToken} {
+		friends := request("GET", "/v1/friends", session, nil, 200)["friends"].([]any)
+		if len(friends) != 1 {
+			t.Fatal("friendship is not symmetric")
+		}
+	}
+	request("PATCH", "/v1/profile", otherToken, map[string]string{"display_name": "Private User", "description": "private bio", "privacy": "private"}, 200)
+	search := request("GET", "/v1/users/search?q="+otherOnlineID, token, nil, 200)["users"].([]any)
+	if len(search) != 0 {
+		t.Fatal("private profile appeared in search")
+	}
+	request("POST", "/v1/blocks/"+otherAccount["id"].(string), token, nil, 204)
+	for _, session := range []string{token, otherToken} {
+		friends := request("GET", "/v1/friends", session, nil, 200)["friends"].([]any)
+		if len(friends) != 0 {
+			t.Fatal("block did not remove friendship")
+		}
+	}
+	request("POST", "/v1/friends/requests", otherToken, map[string]string{"online_id": onlineID}, 403)
 	request("POST", "/v1/auth/logout", token, nil, 204)
 	request("GET", "/v1/profile", token, nil, 401)
 }

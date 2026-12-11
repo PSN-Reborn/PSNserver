@@ -14,8 +14,17 @@
 
 ## Verification
 
-CI has been added but has not run in this session. No commit or GitHub Actions result is claimed.
-Go compilation was intentionally not run locally per project requirement.
+Baseline commit `10b1cf3f295de951a1b3bfb81e632c91e4ba37ab` passed:
+
+- CI run https://github.com/PSN-Reborn/PSNserver/actions/runs/48838870353 (formatting, vet, race, PostgreSQL migration/account tests).
+- Build run https://github.com/PSN-Reborn/PSNserver/actions/runs/48838870280 (Windows amd64, Linux amd64/arm64).
+- No native Windows startup check or local runtime check yet.
+
+No local Go compilation or formatting commands have run.
+
+## Social implementation in progress
+
+Migration 002 adds friend requests, symmetric friendships and blocks. HTTP handlers add profile updates, privacy-filtered prefix search, incoming/outgoing requests, acceptance, rejection/cancellation, removal, blocking and unblocking. Pair advisory locks serialize request creation, acceptance, cancellation, removal and blocking. Two-user tests cover duplicates, consent ownership, symmetry, private search and block enforcement. These changes are not yet CI-verified. Cursor pagination, block listing, typed responses and storage extraction remain unfinished.
 
 ## Remaining
 
