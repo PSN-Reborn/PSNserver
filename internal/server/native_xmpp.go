@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ const (
 	xmppBind    = "urn:ietf:params:xml:ns:xmpp-bind"
 	xmppSession = "urn:ietf:params:xml:ns:xmpp-session"
 	xmppRoster  = "jabber:iq:roster"
+	xmppStored  = "http://playstation.net/np/rt/stored"
 )
 
 var xmppResource = regexp.MustCompile(`^[A-Za-z0-9_-]{1,4}$`)
@@ -364,10 +366,54 @@ func (s *server) nativeXMPPIQ(conn net.Conn, stanza nativeXMPPStanza, id compat.
 		if !ok {
 			return false
 		}
+	case *jid != "" && (stanza.Type == "get" || stanza.Type == "set") && stanza.has(xmppStored, "fetch"):
+		return sendXMPP(conn, `<iq type="result" id="`+xmppEscape(stanza.ID)+`"><fetch xmlns="`+xmppStored+`"/></iq>`) && s.nativeFetchMessages(conn, id)
 	default:
 		return sendXMPP(conn, `<iq type="error" id="`+xmppEscape(stanza.ID)+`"><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`)
 	}
 	return sendXMPP(conn, `<iq type="result" id="`+xmppEscape(stanza.ID)+`">`+payload+`</iq>`)
+}
+
+func (s *server) nativeFetchMessages(conn net.Conn, id compat.TicketIdentity) bool {
+	ctx, cancel := context.WithTimeout(s.shutdown, 5*time.Second)
+	defer cancel()
+	rows, err := s.db.Query(ctx, `SELECT m.id,u.online_id,m.body,m.created_at
+		FROM messages m JOIN users u ON u.id=m.sender_id
+		JOIN users recipient ON recipient.id=m.recipient_id
+		JOIN friendships f ON f.user_id=m.recipient_id AND f.friend_id=m.sender_id
+		WHERE m.recipient_id=$1 AND recipient.status='active' AND recipient.account_epoch=$2
+		AND u.status='active' AND m.created_at > now()-interval '30 days'
+		AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.blocker_id=$1 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$1))
+		AND NOT EXISTS (SELECT 1 FROM native_message_delivery d WHERE d.message_id=m.id)
+		ORDER BY m.id LIMIT 100`, id.AccountID, id.Epoch)
+	if err != nil {
+		return false
+	}
+	type pendingMessage struct {
+		id           int64
+		sender, body string
+		created      time.Time
+	}
+	pending, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pendingMessage, error) {
+		var item pendingMessage
+		err := row.Scan(&item.id, &item.sender, &item.body, &item.created)
+		return item, err
+	})
+	if err != nil {
+		return false
+	}
+	for _, item := range pending {
+		messageID := strconv.FormatInt(item.id, 10)
+		stamp := item.created.UTC().Format(time.RFC3339)
+		expiry := item.created.UTC().Add(30 * 24 * time.Hour).Format(time.RFC3339)
+		if !sendXMPP(conn, `<message type="chat" from="`+xmppEscape(item.sender)+`@us.np.np.playstation.net/ps3" id="chat-`+messageID+`"><body>`+xmppEscape(item.body)+`</body><x xmlns="`+xmppStored+`" id="`+messageID+`" stamp="`+stamp+`" expire="`+expiry+`" delay="1"/></message>`) {
+			return false
+		}
+		if _, err := s.db.Exec(ctx, `INSERT INTO native_message_delivery(message_id) VALUES($1) ON CONFLICT DO NOTHING`, item.id); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *server) nativeXMPPRoster(id compat.TicketIdentity) (string, bool) {
