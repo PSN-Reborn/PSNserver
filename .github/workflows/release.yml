@@ -102,18 +102,18 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
-    services:
-      postgres:
-        image: postgres:16.6
-        env:
-          POSTGRES_USER: psn
-          POSTGRES_PASSWORD: psn
-          POSTGRES_DB: psnreborn
-        ports: ['5432:5432']
-        options: --health-cmd="pg_isready -U psn -d psnreborn" --health-interval=5s --health-timeout=5s --health-retries=10
     env:
       PSN_DATABASE_URL: postgres://psn:psn@127.0.0.1:5432/psnreborn?sslmode=disable
     steps:
+      - name: Start native PostgreSQL
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y postgresql
+          sudo systemctl start postgresql
+          sudo -u postgres psql -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE psn LOGIN PASSWORD 'psn';
+          CREATE DATABASE psnreborn OWNER psn;
+          SQL
       - uses: actions/download-artifact@v4
         with:
           name: release-linux-${{ matrix.arch }}
