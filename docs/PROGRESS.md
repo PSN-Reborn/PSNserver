@@ -33,6 +33,7 @@ No local Go commands ran.
 - [ ] Verify native XMB routing, trust, clock sync and sign-in on an authorized console. See [XMB wire compatibility](XMB.md).
 - [ ] Run authorized XMB acceptance in OpenPak Pier. See [acceptance gates and evidence table](RPCS3-ACCEPTANCE.md). No run against PSN Reborn has completed.
 - [x] Native XMPP stream replay (ticket SASL, resource bind, and roster) passed in [CI for `3e02ebe`](https://github.com/PSN-Reborn/PSNserver/actions/runs/48891332567). [Build](https://github.com/PSN-Reborn/PSNserver/actions/runs/48891332643) and [archive smoke](https://github.com/PSN-Reborn/PSNserver/actions/runs/48891332499) passed.
+- [x] Native resource signing, PS3 update-list discovery, trophy/Matching2 maintenance discovery, XMPP friend presence projection, outbound XMPP text storage, and stored-message replay added at `009772b`. Hosted verification pending.
 - [x] Hosted CI and packaging for native account/profile/trophy layers: [CI `11dfed3`](https://github.com/PSN-Reborn/PSNserver/actions/runs/48889976910), [Build](https://github.com/PSN-Reborn/PSNserver/actions/runs/48889976897), and [Release](https://github.com/PSN-Reborn/PSNserver/actions/runs/48889977005) passed. Tests run through PostgreSQL integration and race checks; no console acceptance claim.
 - [ ] Complete request/response schema and security coverage for every route.
 - Device consent UI lives at configured `PSN_DEVICE_VERIFICATION_URI`; this repository supplies consent APIs. Realtime presence and delivery are single-process and best-effort.

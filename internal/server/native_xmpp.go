@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/PSN-Reborn/PSNserver/internal/compat"
@@ -155,6 +156,8 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 	defer cancel()
 	var presenceMu sync.Mutex
 	var presence *realtime.Client
+	var bound, fetching atomic.Bool
+	var deliveryMu sync.Mutex
 	defer func() {
 		presenceMu.Lock()
 		defer presenceMu.Unlock()
@@ -166,6 +169,7 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		var previous map[string]bool
+		var requests map[string]string
 		for {
 			select {
 			case <-ctx.Done():
@@ -174,6 +178,23 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 				if !s.nativeXMPPAccountActive(id) || !sendXMPP(conn, "\n") {
 					_ = conn.Close()
 					return
+				}
+				if bound.Load() {
+					var ok bool
+					requests, ok = s.nativePendingFriends(conn, id, requests)
+					if !ok {
+						_ = conn.Close()
+						return
+					}
+				}
+				if fetching.Load() {
+					deliveryMu.Lock()
+					ok := s.nativeFetchMessages(conn, id)
+					deliveryMu.Unlock()
+					if !ok {
+						_ = conn.Close()
+						return
+					}
 				}
 				presenceMu.Lock()
 				available := presence != nil
@@ -201,15 +222,28 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 		}
 		switch stanza.XMLName.Local {
 		case "iq":
-			if !s.nativeXMPPIQ(conn, stanza, id, &jid) {
+			deliveryMu.Lock()
+			ok := s.nativeXMPPIQ(conn, stanza, id, &jid)
+			if ok && jid != "" && stanza.has(xmppStored, "fetch") && (stanza.Type == "get" || stanza.Type == "set") {
+				fetching.Store(true)
+			}
+			deliveryMu.Unlock()
+			if !ok {
 				return
 			}
+			bound.Store(jid != "")
 		case "message":
 			if jid == "" || !s.nativeXMPPMessage(conn, stanza, id) {
 				return
 			}
 		case "presence":
-			if jid == "" || stanza.To != "" {
+			if jid == "" {
+				continue
+			}
+			if stanza.To != "" {
+				if !s.nativeFriendPresence(conn, stanza, id) {
+					return
+				}
 				continue
 			}
 			presenceMu.Lock()
