@@ -24,7 +24,9 @@ No local Go compilation or formatting commands have run.
 
 ## Social implementation in progress
 
-Migration 002 adds friend requests, symmetric friendships and blocks. HTTP handlers add profile updates, privacy-filtered prefix search, incoming/outgoing requests, acceptance, rejection/cancellation, removal, blocking and unblocking. Pair advisory locks serialize request creation, acceptance, cancellation, removal and blocking. Two-user tests cover duplicates, consent ownership, symmetry, private search and block enforcement. These changes are not yet CI-verified. Cursor pagination, block listing, typed responses and storage extraction remain unfinished.
+Migration 002 adds friend requests, symmetric friendships and blocks. HTTP handlers add profile updates, privacy-filtered prefix search, incoming/outgoing requests, acceptance, rejection/cancellation, removal, blocking and unblocking. Pair advisory locks serialize request creation, acceptance, cancellation, removal and blocking. Two-user tests cover duplicates, consent ownership, symmetry, private search and block enforcement.
+
+Social commit `108deceecaaf8ac7d0368666ed8c10292701ad6b` passed CI run 48840554218 and Build run 48840554092. Cursor pagination, block listing and password change were subsequently added and need CI verification. Typed response conversion and storage extraction remain unfinished.
 
 ## Remaining
 

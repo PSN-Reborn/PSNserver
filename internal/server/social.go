@@ -2,10 +2,23 @@ package server
 
 import (
 	"context"
+	"net/http"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
+
+func socialCursor(w http.ResponseWriter, r *http.Request) (string, bool) {
+	cursor := r.URL.Query().Get("after")
+	if cursor == "" {
+		return "00000000-0000-0000-0000-000000000000", true
+	}
+	if !validUserID(cursor) {
+		writeError(w, http.StatusBadRequest, "invalid pagination cursor")
+		return "", false
+	}
+	return cursor, true
+}
 
 // Every relationship mutation takes the same transaction lock, including block.
 // Hash collisions only serialize unrelated pairs; they cannot weaken isolation.

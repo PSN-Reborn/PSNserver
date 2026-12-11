@@ -62,6 +62,7 @@ func New(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (http.Handler
 	mux.HandleFunc("POST /v1/auth/login", s.login)
 	mux.HandleFunc("POST /v1/auth/logout", s.logout)
 	mux.HandleFunc("POST /v1/auth/refresh", s.refreshSession)
+	mux.HandleFunc("POST /v1/auth/password", s.changePassword)
 	mux.HandleFunc("DELETE /v1/sessions", s.revokeAllSessions)
 	mux.HandleFunc("GET /v1/profile", s.profile)
 	mux.HandleFunc("PATCH /v1/profile", s.updateProfile)
@@ -73,6 +74,7 @@ func New(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (http.Handler
 	mux.HandleFunc("GET /v1/friends", s.listFriends)
 	mux.HandleFunc("DELETE /v1/friends/{id}", s.removeFriend)
 	mux.HandleFunc("POST /v1/blocks/{id}", s.blockUser)
+	mux.HandleFunc("GET /v1/blocks", s.listBlocks)
 	mux.HandleFunc("DELETE /v1/blocks/{id}", s.unblockUser)
 	return requestLimit(mux), nil
 }
@@ -340,7 +342,11 @@ func (s *server) listFriendRequests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid direction")
 		return
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT f.id,u.online_id,u.display_name,f.created_at FROM friend_requests f JOIN users u ON u.id=CASE WHEN $2='incoming' THEN f.sender_id ELSE f.recipient_id END WHERE (CASE WHEN $2='incoming' THEN f.recipient_id ELSE f.sender_id END)=$1 ORDER BY f.id LIMIT 100`, id, direction)
+	cursor, ok := socialCursor(w, r)
+	if !ok {
+		return
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT f.id,u.online_id,u.display_name,f.created_at FROM friend_requests f JOIN users u ON u.id=CASE WHEN $2='incoming' THEN f.sender_id ELSE f.recipient_id END WHERE (CASE WHEN $2='incoming' THEN f.recipient_id ELSE f.sender_id END)=$1 AND f.id>$3 ORDER BY f.id LIMIT 100`, id, direction, cursor)
 	if err != nil {
 		writeError(w, 500, "could not list requests")
 		return
@@ -458,7 +464,11 @@ func (s *server) listFriends(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 401, "invalid session")
 		return
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT u.id,u.online_id,u.display_name FROM friendships f JOIN users u ON u.id=f.friend_id WHERE f.user_id=$1 AND u.status='active' ORDER BY u.id LIMIT 100`, id)
+	cursor, ok := socialCursor(w, r)
+	if !ok {
+		return
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT u.id,u.online_id,u.display_name FROM friendships f JOIN users u ON u.id=f.friend_id WHERE f.user_id=$1 AND u.status='active' AND u.id>$2 ORDER BY u.id LIMIT 100`, id, cursor)
 	if err != nil {
 		writeError(w, 500, "could not list friends")
 		return

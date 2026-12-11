@@ -136,4 +136,11 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	request("GET", "/v1/profile", rotated["access_token"].(string), nil, 200)
 	request("POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": otherLogin["refresh_token"].(string)}, 401)
 	request("GET", "/v1/profile", rotated["access_token"].(string), nil, 401)
+	newLogin := request("POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "strong test password"}, 200)
+	newToken := newLogin["access_token"].(string)
+	request("POST", "/v1/auth/password", newToken, map[string]string{"current_password": "incorrect", "new_password": "replacement password"}, 401)
+	request("POST", "/v1/auth/password", newToken, map[string]string{"current_password": "strong test password", "new_password": "replacement password"}, 204)
+	request("GET", "/v1/profile", newToken, nil, 401)
+	request("POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "strong test password"}, 401)
+	request("POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "replacement password"}, 200)
 }
