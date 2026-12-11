@@ -98,4 +98,4 @@ presence, and messaging remain separate results.
 
 | Run | Pier commit | Firmware | Gateway | Sign-in | Profile | XMPP | Trophies | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Pending | `acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a` | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
+| Pending | `acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a` | Pending | `https://psn.lcereborn.xyz` ready; XMPP TLS `:5223` ready | Pending | Pending | TLS endpoint verified; XMB stream pending | Pending | Native public smoke passed; no authorized Pier run yet |
