@@ -58,7 +58,7 @@ VALUES($1,$2,$3,$4,now()+interval '10 minutes',now()+interval '5 seconds')`, aut
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"device_code": device, "user_code": code[:4]+"-"+code[4:], "verification_uri": s.cfg.DeviceVerificationURI,
+		"device_code": device, "user_code": code[:4] + "-" + code[4:], "verification_uri": s.cfg.DeviceVerificationURI,
 		"expires_in": 600, "interval": 5,
 	})
 }

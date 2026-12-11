@@ -8,19 +8,19 @@ import (
 )
 
 type Config struct {
-	ListenAddr  string
-	DatabaseURL string
-	LogLevel    string
-	SessionTTL  time.Duration
+	ListenAddr            string
+	DatabaseURL           string
+	LogLevel              string
+	SessionTTL            time.Duration
 	DeviceVerificationURI string
 }
 
 func Load() (Config, error) {
 	c := Config{
-		ListenAddr:  envOr("PSN_LISTEN_ADDR", "127.0.0.1:8080"),
-		DatabaseURL: os.Getenv("PSN_DATABASE_URL"),
-		LogLevel:    envOr("PSN_LOG_LEVEL", "info"),
-		SessionTTL:  15 * time.Minute,
+		ListenAddr:            envOr("PSN_LISTEN_ADDR", "127.0.0.1:8080"),
+		DatabaseURL:           os.Getenv("PSN_DATABASE_URL"),
+		LogLevel:              envOr("PSN_LOG_LEVEL", "info"),
+		SessionTTL:            15 * time.Minute,
 		DeviceVerificationURI: os.Getenv("PSN_DEVICE_VERIFICATION_URI"),
 	}
 	if c.DatabaseURL == "" {
