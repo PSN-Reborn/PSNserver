@@ -16,6 +16,7 @@ import (
 	"github.com/PSN-Reborn/PSNserver/internal/auth"
 	"github.com/PSN-Reborn/PSNserver/internal/config"
 	"github.com/PSN-Reborn/PSNserver/internal/database"
+	"github.com/PSN-Reborn/PSNserver/internal/mailer"
 	"github.com/PSN-Reborn/PSNserver/internal/realtime"
 	"github.com/PSN-Reborn/PSNserver/internal/sessions"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -32,6 +33,8 @@ type server struct {
 	hub           *realtime.Hub
 	shutdown      context.Context
 	socketSlots   chan struct{}
+	mail          mailer.SMTP
+	recoveryRequests chan string
 }
 type registerRequest struct {
 	OnlineID    string `json:"online_id"`
@@ -58,7 +61,11 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	if err != nil {
 		return nil, err
 	}
-	s := &server{db: db, cfg: cfg, logger: logger, passwordSlots: make(chan struct{}, 2), dummyHash: dummyHash, hub: realtime.NewHub(), shutdown: shutdown, socketSlots: make(chan struct{}, 256)}
+	s := &server{db: db, cfg: cfg, logger: logger, passwordSlots: make(chan struct{}, 2), dummyHash: dummyHash, hub: realtime.NewHub(), shutdown: shutdown, socketSlots: make(chan struct{}, 256), mail: mailer.SMTP{Address: cfg.SMTPAddress, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.SMTPFrom}}
+	if s.mail.Address != "" {
+		s.recoveryRequests = make(chan string, 64)
+		go s.runRecoveryMail(shutdown)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.ready)
@@ -68,6 +75,10 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	mux.HandleFunc("POST /v1/auth/logout", s.logout)
 	mux.HandleFunc("POST /v1/auth/refresh", s.refreshSession)
 	mux.HandleFunc("POST /v1/auth/password", s.changePassword)
+	mux.HandleFunc("POST /v1/auth/email/verify", s.verifyEmail)
+	mux.HandleFunc("POST /v1/auth/email/resend", s.resendEmail)
+	mux.HandleFunc("POST /v1/auth/recovery/request", s.requestRecovery)
+	mux.HandleFunc("POST /v1/auth/recovery/complete", s.completeRecovery)
 	mux.HandleFunc("POST /v1/oauth/authorize", s.oauthAuthorize)
 	mux.HandleFunc("POST /v1/oauth/token", s.oauthToken)
 	mux.HandleFunc("POST /v1/oauth/revoke", s.oauthRevoke)

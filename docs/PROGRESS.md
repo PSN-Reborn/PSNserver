@@ -42,4 +42,6 @@ Migration 007 adds RFC 8628 device authorization with pending, slow-down, denied
 
 Docker image, Compose local PostgreSQL stack, tagged release packaging, checksums, and GitHub Release workflow added. Release workflow requires pushing a semantic `v*.*.*` tag.
 
+Migration 008 adds email verification and verified-account password recovery. SMTP implicit TLS delivery, asynchronous recovery lookup, one-use tokens, session revocation, and Windows/Linux portable smoke workflows added. Hosted verification pending.
+
 Device authorization, client scopes, profile writes/search, friends, blocks, presence, messaging, trophies, admin, email workflows, WebSocket, OpenAPI, Docker release packaging, Windows runtime smoke test, and full two-user integration test.

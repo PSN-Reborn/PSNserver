@@ -116,7 +116,6 @@ func (s *server) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, location.String(), http.StatusSeeOther)
 }
 
-
 func validRedirect(uri *url.URL) bool {
 	if uri.Hostname() == "" || uri.User != nil || uri.Fragment != "" || uri.Opaque != "" {
 		return false
