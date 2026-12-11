@@ -1,0 +1,14 @@
+# PS3 XMB wire compatibility
+
+The gateway targets PS3 XMB clients configured to connect to PSN Reborn. Its account and social data must come from the existing PSN Reborn backend. It does not authenticate Sony accounts or forward credentials to Sony.
+
+| PS3 flow | Public evidence | PSN Reborn status |
+| --- | --- | --- |
+| Basic resource timer | [OpenPak account wire notes](https://github.com/openpak/np-account/blob/e654479d4613c113ca7cf36a79fc3f6f6582c28c/docs/protocol.md) | `GET`/`HEAD /np/resource/basic/ttl.xml` serves the documented XML without a firmware signature. Console acceptance unverified. |
+| XMB telemetry | Same wire notes | `GET`/`HEAD /nsx/log` and `/nsx/sec/R9MD3C3K` acknowledge with an empty response. |
+| Firmware resources | Same wire notes | TTL, network-test, update-list, media-info acknowledgement, NSXVID and NSXWSV resource routes are implemented and covered by replay-style HTTP tests. Resource signatures and console acceptance remain unverified. |
+| Account binding and sign-in | [Native account and ticket provenance](https://github.com/openpak/np-account/blob/e654479d4613c113ca7cf36a79fc3f6f6582c28c/docs/provenance.md) | Not implemented. Requires matching native request and ticket framing; OpenPak's signed `0x3012` extension is project-specific. |
+| Profiles, friends, messages, presence | [OpenPak community](https://github.com/openpak/np-community) | Not implemented. XMB expects native XML and XMPP, while the core serves JSON and WebSocket. |
+| Trophy discovery and sync | [OpenPak trophies](https://github.com/openpak/np-trophy) | Not implemented. Discovery and binary sync need separate verification. |
+
+RPCN's custom transport is separate from native XMB traffic. A passing HTTP replay does not prove that the client can reach the gateway, trust its TLS endpoint, or complete sign-in. Verify those separately with an authorized PS3 or XMB environment before publishing any compatibility claim.
