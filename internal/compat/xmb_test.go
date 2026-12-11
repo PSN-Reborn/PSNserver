@@ -146,4 +146,3 @@ func TestClockTicket(t *testing.T) {
 		t.Fatalf("unexpected unsupported service response: %d %v", response.Code, response.Header())
 	}
 }
-

@@ -99,9 +99,3 @@ func accountHash(id string) []byte {
 	sum := sha256.Sum256([]byte(id))
 	return sum[:8]
 }
-
-func fixed(value string, size int) []byte {
-	b := make([]byte, size)
-	copy(b, value)
-	return b
-}

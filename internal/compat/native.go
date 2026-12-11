@@ -49,7 +49,6 @@ func serveBindAccount(w http.ResponseWriter, r *http.Request, signer *NativeTick
 		http.Error(w, "account service unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	id.Service = "reg"
 	value := make([]byte, 0x38)
 	copy(value[:8], accountHash(id.AccountID))
 	copy(value[8:25], id.OnlineID)

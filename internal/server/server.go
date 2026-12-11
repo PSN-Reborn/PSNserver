@@ -77,6 +77,9 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 			return nil, err
 		}
 		compat.RegisterNative(mux, signer, s.nativeAuthenticate)
+		mux.HandleFunc("POST /basic_view/sec/get_self_profile", func(w http.ResponseWriter, r *http.Request) {
+			s.nativeSelfProfile(w, r, signer)
+		})
 	} else {
 		compat.RegisterNative(mux, nil, nil)
 	}
@@ -267,7 +270,6 @@ func (s *server) checkAccountPassword(ctx context.Context, email, password strin
 	if err != nil || !valid || status != "active" {
 		return compat.TicketIdentity{}, "", compat.ErrNativeCredentials
 	}
-	id.Country = "us"
 	return id, hash, nil
 }
 

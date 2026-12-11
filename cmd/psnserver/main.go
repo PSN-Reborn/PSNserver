@@ -69,7 +69,14 @@ func run(logger *slog.Logger) error {
 	}
 	httpServer := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute}
 	result := make(chan error, 1)
-	go func() { result <- httpServer.Serve(listener) }()
+	defer listener.Close()
+	go func() {
+		if cfg.TLSCertPath != "" {
+			result <- httpServer.ServeTLS(listener, cfg.TLSCertPath, cfg.TLSKeyPath)
+			return
+		}
+		result <- httpServer.Serve(listener)
+	}()
 	logger.Info("server listening", "address", listener.Addr().String())
 	select {
 	case err := <-result:

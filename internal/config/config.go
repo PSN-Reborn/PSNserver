@@ -20,6 +20,8 @@ type Config struct {
 	SMTPPassword          string
 	SMTPFrom              string
 	NativeTicketKeyPath   string
+	TLSCertPath           string
+	TLSKeyPath            string
 }
 
 func Load() (Config, error) {
@@ -32,9 +34,17 @@ func Load() (Config, error) {
 		SMTPAddress:           os.Getenv("PSN_SMTP_ADDRESS"), SMTPUsername: os.Getenv("PSN_SMTP_USERNAME"),
 		SMTPPassword: os.Getenv("PSN_SMTP_PASSWORD"), SMTPFrom: os.Getenv("PSN_SMTP_FROM"),
 		NativeTicketKeyPath: os.Getenv("PSN_NATIVE_TICKET_KEY"),
+		TLSCertPath:         os.Getenv("PSN_TLS_CERT"),
+		TLSKeyPath:          os.Getenv("PSN_TLS_KEY"),
 	}
 	if c.DatabaseURL == "" {
 		return Config{}, errors.New("PSN_DATABASE_URL is required")
+	}
+	if (c.TLSCertPath == "") != (c.TLSKeyPath == "") {
+		return Config{}, errors.New("PSN_TLS_CERT and PSN_TLS_KEY must be configured together")
+	}
+	if c.NativeTicketKeyPath != "" && c.TLSCertPath == "" {
+		return Config{}, errors.New("native account routes require PSN_TLS_CERT and PSN_TLS_KEY")
 	}
 	if c.SMTPAddress != "" {
 		host, port, err := net.SplitHostPort(c.SMTPAddress)
