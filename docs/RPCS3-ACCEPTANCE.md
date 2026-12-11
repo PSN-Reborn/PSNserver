@@ -92,10 +92,12 @@ presence, and messaging remain separate results.
 - Native ticket cryptography in PSN Reborn is project-owned Ed25519. Sony/Pier
   acceptance remains unverified.
 - Public Pier binary does not exist, so build must happen on test host.
-- No authorized emulator run has been completed in this repository.
+- Pier nightly Windows artifact was tested at commit `acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a`.
+- Authorized firmware `C:\Users\hetem\Downloads\PS3UPDAT.PUP` was identified as 4.93 and matched the official download metadata: size `206197916` bytes and MD5 `A2B60B6AC1D2E49E230144345616927C`.
+- Firmware installation stopped at Pier's PUP HMAC check because this nightly requires external `ps3_keys.txt`; no authorized key file is present on the test host. XMB boot remains unverified.
 
 ## Result record
 
 | Run | Pier commit | Firmware | Gateway | Sign-in | Profile | XMPP | Trophies | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Pending | `acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a` | Pending | `https://psn.lcereborn.xyz` ready; XMPP TLS `:5223` ready | Pending | Pending | TLS endpoint verified; XMB stream pending | Pending | Native public smoke passed; no authorized Pier run yet |
+| Blocked at firmware install | `acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a` | 4.93, SHA-256 `158471FD834F8EA8036136B6AAB43CD86C7BA73D79CA30E0AF3C0FE0001CF365` | `https://psn.lcereborn.xyz` ready; XMPP TLS `:5223` ready | Pending | Pending | TLS endpoint verified; XMB stream pending | Pending | Pier PUP HMAC check requires absent authorized `ps3_keys.txt` |
