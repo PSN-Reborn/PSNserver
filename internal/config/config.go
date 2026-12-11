@@ -19,6 +19,7 @@ type Config struct {
 	SMTPUsername          string
 	SMTPPassword          string
 	SMTPFrom              string
+	NativeTicketKeyPath   string
 }
 
 func Load() (Config, error) {
@@ -30,6 +31,7 @@ func Load() (Config, error) {
 		DeviceVerificationURI: os.Getenv("PSN_DEVICE_VERIFICATION_URI"),
 		SMTPAddress:           os.Getenv("PSN_SMTP_ADDRESS"), SMTPUsername: os.Getenv("PSN_SMTP_USERNAME"),
 		SMTPPassword: os.Getenv("PSN_SMTP_PASSWORD"), SMTPFrom: os.Getenv("PSN_SMTP_FROM"),
+		NativeTicketKeyPath: os.Getenv("PSN_NATIVE_TICKET_KEY"),
 	}
 	if c.DatabaseURL == "" {
 		return Config{}, errors.New("PSN_DATABASE_URL is required")

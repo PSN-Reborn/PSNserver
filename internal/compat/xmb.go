@@ -39,8 +39,6 @@ func RegisterXMBResources(mux *http.ServeMux) {
 	mux.HandleFunc("GET /nsx/view/c/{category}/{file}", serveNSX)
 	mux.HandleFunc("GET /nsx/view/{key}/c/{category}/{file}", serveNSX)
 	mux.HandleFunc("GET /nsx/sec/{key}/c/{category}/{file}", serveNSX)
-	mux.HandleFunc("POST /native/{service}/getCountries.action", serveCountries)
-	mux.HandleFunc("POST /nav/auth", serveClockAuth)
 }
 
 func serveTTL(w http.ResponseWriter, r *http.Request) {

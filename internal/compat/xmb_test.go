@@ -14,6 +14,7 @@ import (
 func TestXMBResources(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterXMBResources(mux)
+	RegisterNative(mux, nil, nil)
 	for _, test := range []struct {
 		method string
 		path   string
@@ -86,7 +87,7 @@ func TestXMBResources(t *testing.T) {
 
 func TestNativeCountryList(t *testing.T) {
 	mux := http.NewServeMux()
-	RegisterXMBResources(mux)
+	RegisterNative(mux, nil, nil)
 	response := httptest.NewRecorder()
 	mux.ServeHTTP(response, httptest.NewRequest("POST", "/native/reg/getCountries.action", nil))
 	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/octet-stream" {
@@ -120,7 +121,7 @@ func TestXMBNetworkProbes(t *testing.T) {
 
 func TestClockTicket(t *testing.T) {
 	mux := http.NewServeMux()
-	RegisterXMBResources(mux)
+	RegisterNative(mux, nil, nil)
 	request := httptest.NewRequest("POST", "/nav/auth", strings.NewReader("type=0&serviceid=SCEI-0"))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	start := time.Now().UnixMilli()
@@ -145,3 +146,4 @@ func TestClockTicket(t *testing.T) {
 		t.Fatalf("unexpected unsupported service response: %d %v", response.Code, response.Header())
 	}
 }
+

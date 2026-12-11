@@ -20,6 +20,7 @@ import (
 	"github.com/PSN-Reborn/PSNserver/internal/mailer"
 	"github.com/PSN-Reborn/PSNserver/internal/realtime"
 	"github.com/PSN-Reborn/PSNserver/internal/sessions"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -70,6 +71,15 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	}
 	mux := http.NewServeMux()
 	compat.RegisterXMBResources(mux)
+	if cfg.NativeTicketKeyPath != "" {
+		signer, err := compat.LoadNativeTicketSigner(cfg.NativeTicketKeyPath)
+		if err != nil {
+			return nil, err
+		}
+		compat.RegisterNative(mux, signer, s.nativeAuthenticate)
+	} else {
+		compat.RegisterNative(mux, nil, nil)
+	}
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /metrics", s.metrics)
 	mux.HandleFunc("GET /readyz", s.ready)
@@ -218,21 +228,52 @@ func (s *server) verifyLogin(w http.ResponseWriter, r *http.Request, email, pass
 		writeError(w, http.StatusBadRequest, "invalid login fields")
 		return "", "", false
 	}
-	if !s.acquirePasswordSlot(w) {
+	id, hash, err := s.checkAccountPassword(r.Context(), email, password)
+	if errors.Is(err, errPasswordBusy) {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, "authentication busy")
 		return "", "", false
 	}
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return "", "", false
+	}
+	return id.AccountID, hash, true
+}
+
+var errPasswordBusy = errors.New("authentication busy")
+
+func (s *server) checkAccountPassword(ctx context.Context, email, password string) (compat.TicketIdentity, string, error) {
+	var id compat.TicketIdentity
+	if len(email) > 254 || len(password) > 128 {
+		return id, "", compat.ErrNativeCredentials
+	}
+	select {
+	case s.passwordSlots <- struct{}{}:
+	default:
+		return id, "", errPasswordBusy
+	}
 	defer s.releasePasswordSlot()
-	var id, hash, status string
-	err := s.db.QueryRow(r.Context(), `SELECT id, password_hash, status FROM users WHERE email_normalized=$1`, email).Scan(&id, &hash, &status)
+	var hash, status string
+	err := s.db.QueryRow(ctx, `SELECT id, password_hash, status, online_id, account_epoch FROM users WHERE email_normalized=$1`, email).
+		Scan(&id.AccountID, &hash, &status, &id.OnlineID, &id.Epoch)
 	if err != nil {
 		hash = s.dummyHash
 	}
 	valid := auth.VerifyPassword(password, hash)
-	if err != nil || !valid || status != "active" {
-		writeError(w, http.StatusUnauthorized, "invalid credentials")
-		return "", "", false
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return compat.TicketIdentity{}, "", err
 	}
-	return id, hash, true
+	if err != nil || !valid || status != "active" {
+		return compat.TicketIdentity{}, "", compat.ErrNativeCredentials
+	}
+	id.Country = "us"
+	return id, hash, nil
+}
+
+func (s *server) nativeAuthenticate(ctx context.Context, email, password string) (compat.TicketIdentity, error) {
+	id, _, err := s.checkAccountPassword(ctx, strings.ToLower(strings.TrimSpace(email)), password)
+	return id, err
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {

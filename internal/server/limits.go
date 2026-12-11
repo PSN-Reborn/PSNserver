@@ -60,7 +60,8 @@ func limitRequests(next http.Handler) http.Handler {
 		// configured. A caller must not choose its own rate-limit identity.
 		now := time.Now()
 		allowed := general.allow(host, now)
-		if allowed && (strings.HasPrefix(r.URL.Path, "/v1/auth/") || (r.Method == http.MethodPost && r.URL.Path == "/v1/oauth/authorize")) {
+		if allowed && (strings.HasPrefix(r.URL.Path, "/v1/auth/") || (r.Method == http.MethodPost &&
+			(r.URL.Path == "/v1/oauth/authorize" || r.URL.Path == "/nav/auth" || r.URL.Path == "/native/reg/bindAccount.action"))) {
 			allowed = account.allow(host, now)
 		}
 		if allowed && r.Method == http.MethodPost && r.URL.Path == "/v1/messages" {
