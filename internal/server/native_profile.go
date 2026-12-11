@@ -18,9 +18,10 @@ import (
 var nativeProfileDomain = regexp.MustCompile(`^[a-z]{2}\.np\.(np|community)\.playstation\.net$`)
 
 type nativeXMLRequest struct {
-	XMLName xml.Name
-	Ticket  string `xml:"ticket"`
-	JID     string `xml:"jid"`
+	XMLName  xml.Name
+	Ticket   string            `xml:"ticket"`
+	JID      string            `xml:"jid"`
+	Trophies []nativeTrophySet `xml:"list>info"`
 }
 
 type nativeProfile struct {

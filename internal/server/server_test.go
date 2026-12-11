@@ -143,6 +143,28 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if result := readProfile(forged); result.Code != 401 {
 			t.Fatalf("modified ticket accepted: %d", result.Code)
 		}
+		const nativeGame = "NPWR98765_00"
+		if _, err := pool.Exec(ctx, `INSERT INTO trophy_games(id,title) VALUES($1,'Native test game') ON CONFLICT DO NOTHING`, nativeGame); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO trophy_definitions(game_id,trophy_id,title,grade) VALUES($1,0,'Native test trophy','bronze') ON CONFLICT DO NOTHING`, nativeGame); err != nil {
+			t.Fatal(err)
+		}
+		syncTrophy := func(entries string) *httptest.ResponseRecorder {
+			body := `<nptrophy><ticket>` + base64.StdEncoding.EncodeToString(ticket.Body.Bytes()) + `</ticket><list><info npcommid="` + nativeGame + `"><trophies>` + entries + `</trophies></info></list></nptrophy>`
+			return post("/trophy/sec/sync_trophies", "text/xml", body, true)
+		}
+		const unlock = `<trophy id="1" type="0">2025-01-01T00:00:00Z</trophy>`
+		if result := syncTrophy(unlock + `<trophy id="2" type="0">2025-01-01T00:00:00Z</trophy>`); result.Code != 404 {
+			t.Fatalf("unknown trophy response: %d %s", result.Code, result.Body.String())
+		}
+		var count int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM trophy_unlocks WHERE game_id=$1 AND user_id=$2`, nativeGame, registered["id"]).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("native trophy sync failed to roll back: count=%d err=%v", count, err)
+		}
+		if result := syncTrophy(unlock); result.Code != 200 || !strings.Contains(result.Body.String(), unlock) {
+			t.Fatalf("native trophy sync: %d %s", result.Code, result.Body.String())
+		}
 		if _, err := pool.Exec(ctx, `UPDATE users SET account_epoch=account_epoch+1 WHERE id=$1`, registered["id"]); err != nil {
 			t.Fatal(err)
 		}

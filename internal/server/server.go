@@ -81,6 +81,9 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 			s.nativeSelfProfile(w, r, signer)
 		})
 		mux.HandleFunc("POST /basic_view/func/get_profile", s.nativePublicProfile)
+		mux.HandleFunc("POST /trophy/sec/sync_trophies", func(w http.ResponseWriter, r *http.Request) {
+			s.nativeSyncTrophies(w, r, signer)
+		})
 		for operation, element := range map[string]string{"update_ptl": "userplaytime", "update_ci": "consoleinfo", "update_mi": "mediainfo"} {
 			mux.HandleFunc("POST /basic_update/sec/"+operation, func(w http.ResponseWriter, r *http.Request) {
 				s.nativeAcknowledge(w, r, signer, element)
