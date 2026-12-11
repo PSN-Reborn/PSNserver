@@ -80,6 +80,12 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 		mux.HandleFunc("POST /basic_view/sec/get_self_profile", func(w http.ResponseWriter, r *http.Request) {
 			s.nativeSelfProfile(w, r, signer)
 		})
+		mux.HandleFunc("POST /basic_view/func/get_profile", s.nativePublicProfile)
+		for operation, element := range map[string]string{"update_ptl": "userplaytime", "update_ci": "consoleinfo", "update_mi": "mediainfo"} {
+			mux.HandleFunc("POST /basic_update/sec/"+operation, func(w http.ResponseWriter, r *http.Request) {
+				s.nativeAcknowledge(w, r, signer, element)
+			})
+		}
 	} else {
 		compat.RegisterNative(mux, nil, nil)
 	}
