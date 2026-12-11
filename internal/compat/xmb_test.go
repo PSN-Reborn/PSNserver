@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -94,7 +95,9 @@ func TestNativeCountryList(t *testing.T) {
 	// protocol tests once account binding is connected.
 	if body := response.Body.Bytes(); len(body) < 12 || string(body[:4]) != "\x00\x00\x00\x00" || body[4] != 0 || body[5] != 1 {
 		limit := len(body)
-		if limit > 24 { limit = 24 }
+		if limit > 24 {
+			limit = 24
+		}
 		t.Fatalf("unexpected country framing: %x", body[:limit])
 	}
 }
