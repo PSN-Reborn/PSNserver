@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/mail"
 	"regexp"
@@ -80,7 +81,7 @@ func New(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (http.Handler
 	mux.HandleFunc("GET /v1/messages/conversations/{id}", s.messageHistory)
 	mux.HandleFunc("POST /v1/messages/{id}/read", s.readMessage)
 	mux.HandleFunc("DELETE /v1/blocks/{id}", s.unblockUser)
-	return requestLimit(mux), nil
+	return requestLimit(limitRequests(mux)), nil
 }
 
 func requestLimit(next http.Handler) http.Handler { return http.MaxBytesHandler(next, 1<<20) }
@@ -598,9 +599,19 @@ func bearer(r *http.Request) string {
 	return strings.TrimSpace(value[7:])
 }
 func decodeJSON(w http.ResponseWriter, r *http.Request, value any) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return false
+	}
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
+		var sizeError *http.MaxBytesError
+		if errors.As(err, &sizeError) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body exceeds limit")
+			return false
+		}
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return false
 	}
