@@ -127,6 +127,48 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	if err != nil || authorized.StatusCode != 303 || location.Query().Get("state") != "example-state" || location.Query().Get("code") == "" {
 		t.Fatalf("OAuth authorization failed: %d, %v", authorized.StatusCode, err)
 	}
+	getQuery := url.Values{
+		"client_id": {clientID}, "redirect_uri": {redirect}, "response_type": {"code"},
+		"scope": {"profile"}, "state": {"get-state"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(hash[:])},
+		"code_challenge_method": {"S256"},
+	}
+	getAuthorized, err := oauthHTTP.Get(api.URL + "/v1/oauth/authorize?" + getQuery.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := io.ReadAll(getAuthorized.Body)
+	getAuthorized.Body.Close()
+	if err != nil || getAuthorized.StatusCode != 200 || getAuthorized.Header.Get("Location") != "" || !bytes.Contains(page, []byte("Authorize Test Client")) {
+		t.Fatalf("OAuth consent page failed: %d, %v", getAuthorized.StatusCode, err)
+	}
+	getQuery.Set("approve", "true")
+	request("GET", "/v1/oauth/authorize?"+getQuery.Encode(), token, nil, 400)
+	getQuery.Set("email", email)
+	getQuery.Set("password", "strong test password")
+	for _, origin := range []string{"https://example.test", api.URL} {
+		form, err := http.NewRequest("POST", api.URL+"/v1/oauth/authorize", strings.NewReader(getQuery.Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		form.Header.Set("Origin", origin)
+		form.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		result, err := oauthHTTP.Do(form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result.Body.Close()
+		if origin != api.URL {
+			if result.StatusCode != 403 || result.Header.Get("Location") != "" {
+				t.Fatal("cross-origin consent was accepted")
+			}
+			continue
+		}
+		callback, err := result.Location()
+		if err != nil || result.StatusCode != 303 || callback.Query().Get("state") != "get-state" || callback.Query().Get("code") == "" {
+			t.Fatalf("browser consent failed: %d, %v", result.StatusCode, err)
+		}
+		location = callback
+	}
 	oauthPost := func(path string, form url.Values, want int) map[string]any {
 		t.Helper()
 		form.Set("client_id", clientID)
@@ -160,6 +202,8 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	request("GET", "/v1/profile", access, nil, 200)
 	request("GET", "/v1/friends", access, nil, 401)
 	request("DELETE", "/v1/sessions", access, nil, 401)
+	request("GET", "/v1/realtime", access, nil, 401)
+	request("POST", "/v1/oauth/authorize", access, nil, 401)
 	refresh := grant["refresh_token"].(string)
 	request("POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": refresh}, 401)
 	rotation := oauthPost("/v1/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}, 200)

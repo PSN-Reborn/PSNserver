@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"html/template"
 	"mime"
 	"net/http"
 	"net/url"
@@ -50,48 +51,62 @@ func validOAuthScopes(value string, allowed []string) ([]string, bool) {
 	return scopes, true
 }
 
+type authorizationRequest struct {
+	ClientID     string `json:"client_id"`
+	RedirectURI  string `json:"redirect_uri"`
+	ResponseType string `json:"response_type"`
+	Scope        string `json:"scope"`
+	State        string `json:"state"`
+	Challenge    string `json:"code_challenge"`
+	Method       string `json:"code_challenge_method"`
+	Approve      *bool  `json:"approve"`
+}
+
+func authorizationParameters(params url.Values) authorizationRequest {
+	return authorizationRequest{
+		ClientID: params.Get("client_id"), RedirectURI: params.Get("redirect_uri"), ResponseType: params.Get("response_type"),
+		Scope: params.Get("scope"), State: params.Get("state"), Challenge: params.Get("code_challenge"), Method: params.Get("code_challenge_method"),
+	}
+}
+
 func (s *server) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
-	userID, ok := s.authenticate(r)
+	var request authorizationRequest
+	var userID, verifiedHash string
+	var ok bool
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mediaType == "application/x-www-form-urlencoded" {
+		if !sameOrigin(r) {
+			writeError(w, http.StatusForbidden, "invalid origin")
+			return
+		}
+		if !oauthForm(w, r) {
+			return
+		}
+		request = authorizationParameters(r.PostForm)
+		if decision := r.PostForm.Get("approve"); decision == "true" || decision == "false" {
+			approve := decision == "true"
+			request.Approve = &approve
+		}
+		userID, verifiedHash, ok = s.verifyLogin(w, r, strings.ToLower(strings.TrimSpace(r.PostForm.Get("email"))), r.PostForm.Get("password"))
+	} else {
+		userID, ok = s.authenticate(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "login required")
+			return
+		}
+		if !decodeJSON(w, r, &request) {
+			return
+		}
+	}
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "login required")
 		return
 	}
-	var request struct {
-		ClientID     string `json:"client_id"`
-		RedirectURI  string `json:"redirect_uri"`
-		ResponseType string `json:"response_type"`
-		Scope        string `json:"scope"`
-		State        string `json:"state"`
-		Challenge    string `json:"code_challenge"`
-		Method       string `json:"code_challenge_method"`
-		Approve      *bool  `json:"approve"`
-	}
-	if !decodeJSON(w, r, &request) {
-		return
-	}
-	if request.ResponseType != "code" || len(request.State) > 512 || request.Approve == nil {
+	if request.Approve == nil {
 		writeError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	var allowedURIs, allowedScopes []string
-	err := s.db.QueryRow(r.Context(), `SELECT redirect_uris,allowed_scopes FROM oauth_clients WHERE client_id=$1`, request.ClientID).Scan(&allowedURIs, &allowedScopes)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusInternalServerError, "server_error")
-		return
-	}
-	location, err := url.Parse(request.RedirectURI)
-	if err != nil || !slices.Contains(allowedURIs, request.RedirectURI) || !validRedirect(location) {
-		writeError(w, http.StatusBadRequest, "invalid_request")
-		return
-	}
-	scopes, ok := validOAuthScopes(request.Scope, allowedScopes)
+	location, scopes, _, ok := s.checkAuthorization(w, r, request)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_scope")
-		return
-	}
-	challenge, err := base64.RawURLEncoding.Strict().DecodeString(request.Challenge)
-	if err != nil || len(request.Challenge) != 43 || len(challenge) != sha256.Size || request.Method != "S256" {
-		writeError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
 	values := location.Query()
@@ -100,12 +115,21 @@ func (s *server) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	if *request.Approve {
 		code, err := auth.NewToken()
-		if err == nil {
-			_, err = s.db.Exec(r.Context(), `INSERT INTO oauth_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,code_challenge,expires_at,account_epoch)
-SELECT $1,$2,id,$4,$5,$6,now()+interval '60 seconds',account_epoch FROM users WHERE id=$3 AND status='active'`, auth.TokenHash(code), request.ClientID, userID, request.RedirectURI, scopes, request.Challenge)
-		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "server_error")
+			return
+		}
+		result, err := s.db.Exec(r.Context(), `INSERT INTO oauth_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,code_challenge,expires_at,account_epoch)
+SELECT $1,$2,u.id,$4,$5,$6,now()+interval '60 seconds',u.account_epoch FROM users u WHERE u.id=$3 AND u.status='active'
+AND (($7<>'' AND u.password_hash=$7) OR ($7='' AND EXISTS (SELECT 1 FROM sessions s
+WHERE s.user_id=u.id AND s.token_hash=$8 AND s.oauth_client_id IS NULL AND s.revoked_at IS NULL AND s.expires_at>now())))`,
+			auth.TokenHash(code), request.ClientID, userID, request.RedirectURI, scopes, request.Challenge, verifiedHash, auth.TokenHash(bearer(r)))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error")
+			return
+		}
+		if result.RowsAffected() != 1 {
+			writeError(w, http.StatusUnauthorized, "login required")
 			return
 		}
 		values.Set("code", code)
@@ -114,7 +138,92 @@ SELECT $1,$2,id,$4,$5,$6,now()+interval '60 seconds',account_epoch FROM users WH
 	}
 	location.RawQuery = values.Encode()
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	http.Redirect(w, r, location.String(), http.StatusSeeOther)
+}
+
+func (s *server) checkAuthorization(w http.ResponseWriter, r *http.Request, request authorizationRequest) (*url.URL, []string, string, bool) {
+	if request.ResponseType != "code" || len(request.State) > 512 {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return nil, nil, "", false
+	}
+	var name string
+	var allowedURIs, allowedScopes []string
+	err := s.db.QueryRow(r.Context(), `SELECT name,redirect_uris,allowed_scopes FROM oauth_clients WHERE client_id=$1`, request.ClientID).Scan(&name, &allowedURIs, &allowedScopes)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusInternalServerError, "server_error")
+		return nil, nil, "", false
+	}
+	location, err := url.Parse(request.RedirectURI)
+	if err != nil || !slices.Contains(allowedURIs, request.RedirectURI) || !validRedirect(location) {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return nil, nil, "", false
+	}
+	scopes, ok := validOAuthScopes(request.Scope, allowedScopes)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_scope")
+		return nil, nil, "", false
+	}
+	challenge, err := base64.RawURLEncoding.Strict().DecodeString(request.Challenge)
+	if err != nil || len(request.Challenge) != 43 || len(challenge) != sha256.Size || request.Method != "S256" {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return nil, nil, "", false
+	}
+	return location, scopes, name, true
+}
+
+var authorizationPage = template.Must(template.New("consent").Parse(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>PSN Reborn authorization</title></head>
+<body><h1>Authorize {{.Name}}</h1><p>Client: {{.Request.ClientID}}</p><p>Return address: {{.Request.RedirectURI}}</p>
+<p>Requested permissions: {{.Request.Scope}}</p>
+<form method="post" action="/v1/oauth/authorize">
+<input type="hidden" name="client_id" value="{{.Request.ClientID}}">
+<input type="hidden" name="redirect_uri" value="{{.Request.RedirectURI}}">
+<input type="hidden" name="response_type" value="{{.Request.ResponseType}}">
+<input type="hidden" name="scope" value="{{.Request.Scope}}">
+<input type="hidden" name="state" value="{{.Request.State}}">
+<input type="hidden" name="code_challenge" value="{{.Request.Challenge}}">
+<input type="hidden" name="code_challenge_method" value="{{.Request.Method}}">
+<label>Email <input type="email" name="email" autocomplete="username" required></label>
+<label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+<button name="approve" value="true">Approve</button><button name="approve" value="false">Deny</button>
+</form></body></html>`))
+
+func (s *server) oauthAuthorizeGet(w http.ResponseWriter, r *http.Request) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || query.Has("approve") {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	for _, values := range query {
+		if len(values) != 1 {
+			writeError(w, http.StatusBadRequest, "invalid_request")
+			return
+		}
+	}
+	request := authorizationParameters(query)
+	_, _, name, ok := s.checkAuthorization(w, r, request)
+	if !ok {
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+	if err := authorizationPage.Execute(w, struct {
+		Name    string
+		Request authorizationRequest
+	}{Name: name, Request: request}); err != nil {
+		s.logger.Debug("OAuth consent response failed")
+	}
+}
+
+func sameOrigin(r *http.Request) bool {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return r.Header.Get("Origin") == scheme+"://"+r.Host
 }
 
 func validRedirect(uri *url.URL) bool {

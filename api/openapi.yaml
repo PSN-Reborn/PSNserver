@@ -19,7 +19,41 @@ paths:
   /v1/auth/email/resend: {post: {security: [{bearerAuth: []}], responses: {'204': {description: Sent}}}}
   /v1/auth/recovery/request: {post: {requestBody: {required: true, content: {application/json: {schema: {type: object, required: [email], properties: {email: {type: string, format: email}}}}}}, responses: {'202': {description: Queued}}}}
   /v1/auth/recovery/complete: {post: {requestBody: {required: true, content: {application/json: {schema: {type: object, required: [token, new_password], properties: {token: {type: string}, new_password: {type: string, format: password}}}}}}, responses: {'204': {description: Password changed}}}}
-  /v1/oauth/authorize: {post: {security: [{bearerAuth: []}], requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AuthorizeRequest'}}}}, responses: {'303': {description: Redirect with code}}}}
+  /v1/oauth/authorize:
+    get:
+      parameters:
+        - {in: query, name: client_id, required: true, schema: {type: string}}
+        - {in: query, name: redirect_uri, required: true, schema: {type: string, format: uri}}
+        - {in: query, name: response_type, required: true, schema: {const: code}}
+        - {in: query, name: scope, required: true, schema: {type: string}}
+        - {in: query, name: state, schema: {type: string, maxLength: 512}}
+        - {in: query, name: code_challenge, required: true, schema: {type: string, minLength: 43, maxLength: 43}}
+        - {in: query, name: code_challenge_method, required: true, schema: {const: S256}}
+      responses:
+        '200': {description: Browser consent form, content: {text/html: {schema: {type: string}}}}
+        '400': {$ref: '#/components/responses/Error'}
+    post:
+      description: JSON requires first-party bearer authentication. Browser form submission requires same-origin Origin header and account credentials.
+      security: [{bearerAuth: []}, {}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AuthorizeRequest'}
+          application/x-www-form-urlencoded:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/AuthorizeRequest'}
+                - type: object
+                  required: [email, password]
+                  properties:
+                    email: {type: string, format: email}
+                    password: {type: string, format: password}
+      responses:
+        '303': {description: Redirect with authorization code or access_denied and supplied state, headers: {Location: {schema: {type: string, format: uri}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
   /v1/oauth/token: {post: {requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object}}}}, responses: {'200': {description: Token}, '400': {$ref: '#/components/responses/Error'}}}}
   /v1/oauth/revoke: {post: {requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object}}}}, responses: {'200': {description: Revoked}}}}
   /v1/oauth/device/authorize: {post: {requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object}}}}, responses: {'200': {description: Device grant}}}}

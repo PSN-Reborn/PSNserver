@@ -85,6 +85,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	mux.HandleFunc("POST /v1/auth/recovery/request", s.requestRecovery)
 	mux.HandleFunc("POST /v1/auth/recovery/complete", s.completeRecovery)
 	mux.HandleFunc("POST /v1/oauth/authorize", s.oauthAuthorize)
+	mux.HandleFunc("GET /v1/oauth/authorize", s.oauthAuthorizeGet)
 	mux.HandleFunc("POST /v1/oauth/token", s.oauthToken)
 	mux.HandleFunc("POST /v1/oauth/revoke", s.oauthRevoke)
 	mux.HandleFunc("POST /v1/oauth/device/authorize", s.deviceAuthorize)
@@ -194,18 +195,8 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid login fields")
 		return
 	}
-	if !s.acquirePasswordSlot(w) {
-		return
-	}
-	defer s.releasePasswordSlot()
-	var id, hash, status string
-	err := s.db.QueryRow(r.Context(), `SELECT id, password_hash, status FROM users WHERE email_normalized=$1`, request.Email).Scan(&id, &hash, &status)
-	if err != nil {
-		hash = s.dummyHash
-	}
-	valid := auth.VerifyPassword(request.Password, hash)
-	if err != nil || !valid || status != "active" {
-		writeError(w, http.StatusUnauthorized, "invalid credentials")
+	id, hash, ok := s.verifyLogin(w, r, request.Email, request.Password)
+	if !ok {
 		return
 	}
 	credentials, err := (sessions.Store{Pool: s.db, AccessTTL: s.cfg.SessionTTL}).Create(r.Context(), id, request.ClientID, hash)
@@ -218,6 +209,28 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, credentials)
+}
+
+func (s *server) verifyLogin(w http.ResponseWriter, r *http.Request, email, password string) (string, string, bool) {
+	if len(email) > 254 || len(password) > 128 {
+		writeError(w, http.StatusBadRequest, "invalid login fields")
+		return "", "", false
+	}
+	if !s.acquirePasswordSlot(w) {
+		return "", "", false
+	}
+	defer s.releasePasswordSlot()
+	var id, hash, status string
+	err := s.db.QueryRow(r.Context(), `SELECT id, password_hash, status FROM users WHERE email_normalized=$1`, email).Scan(&id, &hash, &status)
+	if err != nil {
+		hash = s.dummyHash
+	}
+	valid := auth.VerifyPassword(password, hash)
+	if err != nil || !valid || status != "active" {
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return "", "", false
+	}
+	return id, hash, true
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
