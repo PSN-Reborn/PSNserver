@@ -15,6 +15,7 @@ import (
 	"github.com/PSN-Reborn/PSNserver/internal/auth"
 	"github.com/PSN-Reborn/PSNserver/internal/config"
 	"github.com/PSN-Reborn/PSNserver/internal/database"
+	"github.com/PSN-Reborn/PSNserver/internal/sessions"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -60,6 +61,8 @@ func New(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (http.Handler
 	mux.HandleFunc("POST /v1/auth/register", s.register)
 	mux.HandleFunc("POST /v1/auth/login", s.login)
 	mux.HandleFunc("POST /v1/auth/logout", s.logout)
+	mux.HandleFunc("POST /v1/auth/refresh", s.refreshSession)
+	mux.HandleFunc("DELETE /v1/sessions", s.revokeAllSessions)
 	mux.HandleFunc("GET /v1/profile", s.profile)
 	mux.HandleFunc("PATCH /v1/profile", s.updateProfile)
 	mux.HandleFunc("GET /v1/users/search", s.searchUsers)
@@ -168,22 +171,16 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
-	token, err := auth.NewToken()
+	credentials, err := (sessions.Store{Pool: s.db, AccessTTL: s.cfg.SessionTTL}).Create(r.Context(), id, request.ClientID, hash)
+	if errors.Is(err, sessions.ErrInvalid) {
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not create session")
 		return
 	}
-	sessionID, err := auth.NewID()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not create session")
-		return
-	}
-	_, err = s.db.Exec(r.Context(), `INSERT INTO sessions(id,user_id,token_hash,client_id,expires_at) VALUES($1,$2,$3,$4,$5)`, sessionID, id, auth.TokenHash(token), request.ClientID, time.Now().Add(s.cfg.SessionTTL))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not create session")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": int(s.cfg.SessionTTL.Seconds())})
+	writeJSON(w, http.StatusOK, credentials)
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {

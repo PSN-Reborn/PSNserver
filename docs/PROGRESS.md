@@ -28,4 +28,6 @@ Migration 002 adds friend requests, symmetric friendships and blocks. HTTP handl
 
 ## Remaining
 
+Session rotation implementation is pending verification: migration 003, dedicated `internal/sessions` store, hashed single-use refresh credentials, replay-triggered family revocation, fixed 30-day refresh expiry, logout-all endpoint, and concurrent replay test. See `docs/AUTHENTICATION.md` for the implemented contract and limitations.
+
 Device authorization, client scopes, profile writes/search, friends, blocks, presence, messaging, trophies, admin, email workflows, WebSocket, OpenAPI, Docker release packaging, Windows runtime smoke test, and full two-user integration test.

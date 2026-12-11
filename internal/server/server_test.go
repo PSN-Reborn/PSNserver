@@ -130,4 +130,10 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	request("POST", "/v1/friends/requests", otherToken, map[string]string{"online_id": onlineID}, 403)
 	request("POST", "/v1/auth/logout", token, nil, 204)
 	request("GET", "/v1/profile", token, nil, 401)
+	request("POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": login["refresh_token"].(string)}, 401)
+	rotated := request("POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": otherLogin["refresh_token"].(string)}, 200)
+	request("GET", "/v1/profile", otherToken, nil, 401)
+	request("GET", "/v1/profile", rotated["access_token"].(string), nil, 200)
+	request("POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": otherLogin["refresh_token"].(string)}, 401)
+	request("GET", "/v1/profile", rotated["access_token"].(string), nil, 401)
 }
