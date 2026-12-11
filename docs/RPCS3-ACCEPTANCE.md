@@ -92,10 +92,14 @@ presence, and messaging remain separate results.
 - Native ticket cryptography in PSN Reborn is project-owned Ed25519. Sony/Pier
   acceptance remains unverified.
 - User-provided `PS3UPDAT.PUP` was identified as 4.93 and matched [Sony's download](https://www.playstation.com/en-us/support/hardware/ps3/system-software/): size `206197916` bytes and MD5 `A2B60B6AC1D2E49E230144345616927C`.
-- The public PUP HMAC key validated all nine firmware entries independently. With that key configured via `OPENPAK_PS3_KEYS_FILE`, Pier still reported `Hash check failed` and logged no key load. The [pinned PUP validator](https://github.com/openpak/pier/blob/acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a/rpcs3/Loader/PUP.cpp) reads `PUP_KEY` without calling the [external key loader](https://github.com/openpak/pier/blob/acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a/rpcs3/Crypto/key_vault.cpp), which points to a key initialization issue. Package decryption and XMB boot remain unverified.
+- The public PUP HMAC key validated all nine firmware entries independently. With that key configured via `OPENPAK_PS3_KEYS_FILE`, Pier still reported `Hash check failed` and logged no key load. The [pinned PUP validator](https://github.com/openpak/pier/blob/acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a/rpcs3/Loader/PUP.cpp) reads `PUP_KEY` without calling the [external key loader](https://github.com/openpak/pier/blob/acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a/rpcs3/Crypto/key_vault.cpp), which points to a key initialization issue in the installer.
+
+## Offline boot test
+
+Official RPCS3 `v0.0.44-20769-33afa21f` extracted the original 4.93 PUP. Its headless installer exited with `0xC0000409`, but the extracted tree contained `vsh.self` and declared `release:04.9300:`. Pier launched that `vsh.self` with a local external key file and `Internet enabled: Disconnected`. The Windows window responded and reported Vulkan frame output. The mounted `/dev_flash` was not independently verified: the portable profile still contained a prior RePSN firmware copy. A clean-profile boot, menu interaction, and gateway traffic remain unverified.
 
 ## Result record
 
 | Run | Pier commit | Firmware | Gateway | Sign-in | Profile | XMPP | Trophies | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Blocked at firmware install | `acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a` | 4.93, SHA-256 `158471FD834F8EA8036136B6AAB43CD86C7BA73D79CA30E0AF3C0FE0001CF365` | `https://psn.lcereborn.xyz` ready; XMPP TLS `:5223` ready | Pending | Pending | TLS endpoint verified; XMB stream pending | Pending | Windows x64, GeForce GTX 1650; independent PUP HMAC 9/9; Pier returned `Hash check failed` with external PUP key configured; DNS mapping not exercised |
+| Offline VSH running | `acfbd6ab750a5c652396c6acfdfd3bfd35ffb16a` | 4.93, SHA-256 `158471FD834F8EA8036136B6AAB43CD86C7BA73D79CA30E0AF3C0FE0001CF365` | `https://psn.lcereborn.xyz` ready; XMPP TLS `:5223` ready | Pending | Pending | TLS endpoint verified; XMB stream pending | Pending | Windows x64, GeForce GTX 1650; VSH running from RPCS3-extracted firmware; DNS mapping not exercised |
