@@ -1,21 +1,25 @@
 # PSN Reborn Server
 
-Go modular monolith. PostgreSQL source of truth. Local default binds `127.0.0.1:8080`.
+Production-oriented Go modular monolith with PostgreSQL source of truth. Default bind: `127.0.0.1:8080`.
 
-## Current implementation
+Implemented domains: accounts, Online IDs, Argon2id passwords, opaque sessions and rotating refresh tokens, profiles/privacy, friends/blocks, persistent messaging, trophies, OAuth 2.0 PKCE, RFC 8628 device authorization, WebSocket notifications/presence, email verification/recovery, admin moderation, OAuth client management, metrics, migrations, Docker, and hosted Windows/Linux release smoke tests.
 
-Implemented: health/readiness, PostgreSQL migrations, account registration, Online ID and email uniqueness, Argon2id password storage, opaque expiring sessions, logout, authenticated own-profile read, bounded HTTP requests, graceful shutdown, CI race tests, and Windows/Linux build artifacts.
+Canonical API: `api/openapi.yaml`. Detailed contracts: `docs/API.md`, `docs/OAUTH.md`, `docs/EMAIL.md`, `docs/REALTIME.md`, `docs/ADMIN.md`.
 
-Not implemented yet: device authorization, OAuth/PKCE clients, friends, presence, messaging, trophies, administration, email delivery, WebSocket protocol, and release packaging.
+## Windows local use
 
-## Local use
-
-1. Install PostgreSQL or use a local PostgreSQL container. Keep database port loopback-only.
-2. Download CI/release-built executable. Go compiler not required.
-3. Copy `.env.example` to `.env`; set `PSN_DATABASE_URL` with local credentials.
-4. Run `scripts/start-local.ps1 -Migrate` from PowerShell to explicitly apply migrations and start in foreground.
+1. Install PostgreSQL or start Docker Compose. Keep database and server ports loopback-only.
+2. Download Windows artifact from GitHub Actions or GitHub Releases. Go compiler not required.
+3. Copy `.env.example` to `.env`; set `PSN_DATABASE_URL`.
+4. Apply migrations and start: `scripts/start-local.ps1 -Migrate`.
 5. Check `scripts/status-local.ps1` or `http://127.0.0.1:8080/readyz`.
 
-Normal startup checks schema without changing it. Press Ctrl+C in the server console for graceful shutdown. `scripts/stop-local.ps1` explains shutdown; automated Windows process control remains incomplete.
+Normal startup checks schema without changing it. Ctrl+C performs graceful shutdown. Docker path: `scripts/docker-local.ps1`.
 
-API contract: `api/openapi.yaml`. Architecture and status: `docs/PROGRESS.md`.
+## Configuration
+
+`PSN_DEVICE_VERIFICATION_URI` enables device-code consent URL. Email features require implicit-TLS `PSN_SMTP_ADDRESS`, `PSN_SMTP_FROM`; optional credentials use `PSN_SMTP_USERNAME` and `PSN_SMTP_PASSWORD`. `PSN_LOG_LEVEL` supports standard `slog` levels. Never expose `.env` or SMTP credentials.
+
+## Verification
+
+GitHub-hosted Actions run formatting, `go vet`, PostgreSQL integration tests, race tests, cross-builds, and portable Windows/Linux smoke tests. Local Go compilation is intentionally not part of workflow. Tagged releases use `.github/workflows/release.yml`; maintainer must push a semantic `v*.*.*` tag.
