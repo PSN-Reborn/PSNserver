@@ -29,44 +29,44 @@ func TestConcurrentRefreshRevokesFamily(t *testing.T) {
 	}
 	// Store tests do not authenticate passwords; the HTTP tests cover Argon2.
 	hash := "test-only stored verifier"
-	if _, err := pool.Exec(ctx, `INSERT INTO users(id,online_id,online_id_normalized,email,email_normalized,password_hash,display_name) VALUES($1,$2,$2,$3,$3,$4,'Session Test')`, id,"S"+id[:8],id+"@example.test",hash); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO users(id,online_id,online_id_normalized,email,email_normalized,password_hash,display_name) VALUES($1,$2,$2,$3,$3,$4,'Session Test')`, id, "S"+id[:8], id+"@example.test", hash); err != nil {
 		t.Fatal(err)
 	}
-	store := Store{Pool: pool, AccessTTL: 15*time.Minute}
-	credentials, err := store.Create(ctx,id,"test",hash)
+	store := Store{Pool: pool, AccessTTL: 15 * time.Minute}
+	credentials, err := store.Create(ctx, id, "test", hash)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var workers sync.WaitGroup
-	results := make(chan error,2)
+	results := make(chan error, 2)
 	start := make(chan struct{})
 	for range 2 {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
 			<-start
-			_, err := store.Rotate(ctx,credentials.RefreshToken)
+			_, err := store.Rotate(ctx, credentials.RefreshToken)
 			results <- err
 		}()
 	}
 	close(start)
 	workers.Wait()
 	close(results)
-	successes, invalid := 0,0
+	successes, invalid := 0, 0
 	for err := range results {
 		if err == nil {
 			successes++
-		} else if errors.Is(err,ErrInvalid) {
+		} else if errors.Is(err, ErrInvalid) {
 			invalid++
 		} else {
 			t.Fatal(err)
 		}
 	}
-	if successes!=1 || invalid!=1 {
-		t.Fatalf("refresh results: successes=%d invalid=%d",successes,invalid)
+	if successes != 1 || invalid != 1 {
+		t.Fatalf("refresh results: successes=%d invalid=%d", successes, invalid)
 	}
 	var revoked bool
-	if err := pool.QueryRow(ctx,`SELECT revoked_at IS NOT NULL FROM sessions WHERE id=$1`,credentials.SessionID).Scan(&revoked); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM sessions WHERE id=$1`, credentials.SessionID).Scan(&revoked); err != nil {
 		t.Fatal(err)
 	}
 	if !revoked {
