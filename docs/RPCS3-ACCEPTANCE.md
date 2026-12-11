@@ -96,7 +96,7 @@ presence, and messaging remain separate results.
 
 ## Offline boot test
 
-Official RPCS3 `v0.0.44-20769-33afa21f` extracted the original 4.93 PUP. Its headless installer exited with `0xC0000409`, but the extracted tree contained `vsh.self` and declared `release:04.9300:`. Pier launched that `vsh.self` with a local external key file and `Internet enabled: Disconnected`. The Windows window responded and reported Vulkan frame output. The mounted `/dev_flash` was not independently verified: the portable profile still contained a prior RePSN firmware copy. A clean-profile boot, menu interaction, and gateway traffic remain unverified.
+Official RPCS3 `v0.0.44-20769-33afa21f` extracted the original 4.93 PUP. Its headless installer exited with `0xC0000409`, but the extracted tree contained `vsh.self` and declared `release:04.9300:`. Pier launched that `vsh.self` with a local external key file and `Internet enabled: Disconnected`. The clean profile mounted the RPCS3-extracted `dev_flash`, `dev_flash2`, and `dev_flash3`; Pier loaded external keys and reached VSH. Startup later hit a renderer failure (`Invalid OpenGL texture definition`) on this Windows/GPU setup. Menu interaction and gateway traffic remain unverified.
 
 ## Result record
 
