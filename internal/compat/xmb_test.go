@@ -26,7 +26,7 @@ func TestXMBResources(t *testing.T) {
 		{"GET", "/nsx/view/unknown", 404},
 		{"GET", "/nsx/view/c/NSXVID/NSXWSV-PN.P3.US-COLUMN_FRIEND.xml", 404},
 		{"POST", "/native/unknown/getCountries.action", 404},
-		{"POST", "/nav/auth", 404},
+		{"POST", "/nav/auth", 200},
 	} {
 		t.Run(test.method+test.path, func(t *testing.T) {
 			response := httptest.NewRecorder()
