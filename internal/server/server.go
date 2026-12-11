@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/PSN-Reborn/PSNserver/internal/auth"
+	"github.com/PSN-Reborn/PSNserver/internal/compat"
 	"github.com/PSN-Reborn/PSNserver/internal/config"
 	"github.com/PSN-Reborn/PSNserver/internal/database"
 	"github.com/PSN-Reborn/PSNserver/internal/mailer"
@@ -68,6 +69,8 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 		go s.runRecoveryMail(shutdown)
 	}
 	mux := http.NewServeMux()
+	mux.Handle("/np/resource/basic/", compat.XMBHandler{})
+	mux.Handle("/nsx/", compat.XMBHandler{})
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /metrics", s.metrics)
 	mux.HandleFunc("GET /readyz", s.ready)
