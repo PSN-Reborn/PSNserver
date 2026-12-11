@@ -12,7 +12,7 @@ import (
 
 type requestMetrics struct {
 	completed [6]atomic.Uint64
-	inFlight atomic.Int64
+	inFlight  atomic.Int64
 }
 
 type monitoredResponse struct {

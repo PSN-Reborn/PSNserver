@@ -35,7 +35,7 @@ type server struct {
 	socketSlots      chan struct{}
 	mail             mailer.SMTP
 	recoveryRequests chan string
-	requestMetrics requestMetrics
+	requestMetrics   requestMetrics
 }
 type registerRequest struct {
 	OnlineID    string `json:"online_id"`
