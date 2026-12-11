@@ -75,6 +75,10 @@ func New(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (http.Handler
 	mux.HandleFunc("DELETE /v1/friends/{id}", s.removeFriend)
 	mux.HandleFunc("POST /v1/blocks/{id}", s.blockUser)
 	mux.HandleFunc("GET /v1/blocks", s.listBlocks)
+	mux.HandleFunc("POST /v1/messages", s.sendMessage)
+	mux.HandleFunc("GET /v1/messages/unread", s.unreadMessages)
+	mux.HandleFunc("GET /v1/messages/conversations/{id}", s.messageHistory)
+	mux.HandleFunc("POST /v1/messages/{id}/read", s.readMessage)
 	mux.HandleFunc("DELETE /v1/blocks/{id}", s.unblockUser)
 	return requestLimit(mux), nil
 }

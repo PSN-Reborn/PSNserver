@@ -109,6 +109,34 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		t.Fatal("incoming request missing")
 	}
 	request("POST", requestPath+"/accept", otherToken, nil, 204)
+	messageKey, err := auth.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	messageBody := map[string]string{"recipient_id": otherAccount["id"].(string), "client_message_id": messageKey, "body": "Persistent offline message"}
+	stored := request("POST", "/v1/messages", token, messageBody, 201)
+	retried := request("POST", "/v1/messages", token, messageBody, 200)
+	if stored["id"] != retried["id"] {
+		t.Fatal("message retry duplicated storage")
+	}
+	messageBody["body"] = "changed content"
+	request("POST", "/v1/messages", token, messageBody, 409)
+	messageBody["body"] = "Persistent offline message"
+	unread := request("GET", "/v1/messages/unread", otherToken, nil, 200)
+	if unread["count"] != float64(1) {
+		t.Fatal("unread count incorrect")
+	}
+	readPath := "/v1/messages/" + stored["id"].(string) + "/read"
+	request("POST", readPath, token, nil, 404)
+	request("POST", readPath, otherToken, nil, 204)
+	unread = request("GET", "/v1/messages/unread", otherToken, nil, 200)
+	if unread["count"] != float64(0) {
+		t.Fatal("read state not stored")
+	}
+	history := request("GET", "/v1/messages/conversations/"+otherAccount["id"].(string), token, nil, 200)["messages"].([]any)
+	if len(history) != 1 {
+		t.Fatal("message history incorrect")
+	}
 	for _, session := range []string{token, otherToken} {
 		friends := request("GET", "/v1/friends", session, nil, 200)["friends"].([]any)
 		if len(friends) != 1 {
@@ -121,6 +149,7 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		t.Fatal("private profile appeared in search")
 	}
 	request("POST", "/v1/blocks/"+otherAccount["id"].(string), token, nil, 204)
+	request("POST", "/v1/messages", token, messageBody, 403)
 	for _, session := range []string{token, otherToken} {
 		friends := request("GET", "/v1/friends", session, nil, 200)["friends"].([]any)
 		if len(friends) != 0 {

@@ -30,6 +30,8 @@ Social commit `108deceecaaf8ac7d0368666ed8c10292701ad6b` passed CI run 488405542
 
 ## Remaining
 
-Session rotation implementation is pending verification: migration 003, dedicated `internal/sessions` store, hashed single-use refresh credentials, replay-triggered family revocation, fixed 30-day refresh expiry, logout-all endpoint, and concurrent replay test. See `docs/AUTHENTICATION.md` for the implemented contract and limitations.
+Commit `62ea139567741038fd0cfead764c1f0882018aa4` passed CI run 48841157365 and Build run 48841157076. This verifies migration 003, dedicated `internal/sessions` store, hashed single-use refresh credentials, replay-triggered family revocation, fixed 30-day refresh expiry, logout-all endpoint, concurrent replay test, password change, cursor-based friend/request lists and block listing. See `docs/AUTHENTICATION.md` for limitations.
+
+Persistent messaging added next: migration 004, idempotent sends, friendship/block authorization, history, recipient-only read state, unread counts. Two-user API tests added; these changes await CI. Realtime and rate limiting remain outstanding.
 
 Device authorization, client scopes, profile writes/search, friends, blocks, presence, messaging, trophies, admin, email workflows, WebSocket, OpenAPI, Docker release packaging, Windows runtime smoke test, and full two-user integration test.
