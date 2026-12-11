@@ -11,11 +11,11 @@ import (
 )
 
 const (
-	memory = 64 * 1024
-	iterations = 3
-	parallelism = 2
-	saltSize = 16
-	keySize = 32
+	memory         = 64 * 1024
+	iterations     = 3
+	parallelism    = 2
+	saltSize       = 16
+	keySize        = 32
 	passwordPrefix = "$argon2id$v=19$m=65536,t=3,p=2$"
 )
 
