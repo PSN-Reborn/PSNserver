@@ -96,6 +96,20 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		t.Fatal("email leaked")
 	}
 	request("GET", "/v1/profile", "", nil, 401)
+	for _, path := range []string{"/healthz", "/readyz", "/v1/status"} {
+		request("GET", path, "", nil, 200)
+	}
+	metrics, err := api.Client().Get(api.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	metricsBody, err := io.ReadAll(metrics.Body)
+	metrics.Body.Close()
+	if err != nil || metrics.StatusCode != 200 || !bytes.Contains(metricsBody, []byte("psn_http_requests_total")) {
+		t.Fatalf("metrics response: %d, %v", metrics.StatusCode, err)
+	}
+	request("POST", "/v1/auth/email/resend", token, nil, 503)
+	request("POST", "/v1/auth/recovery/request", "", map[string]string{"email": email}, 503)
 	clientID := "test-" + id
 	redirect := "http://127.0.0.1:32123/return"
 	if _, err := pool.Exec(ctx, `INSERT INTO oauth_clients(client_id,name,redirect_uris,allowed_scopes,public_client) VALUES($1,'Test Client',$2,$3,true)`, clientID, []string{redirect}, []string{"profile"}); err != nil {
@@ -402,6 +416,22 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		}
 	}
 	request("POST", "/v1/friends/requests", otherToken, map[string]string{"online_id": onlineID}, 403)
+	peerID := otherAccount["id"].(string)
+	if blocks := request("GET", "/v1/blocks", token, nil, 200)["blocks"].([]any); len(blocks) != 1 {
+		t.Fatalf("expected one block, got %d", len(blocks))
+	}
+	request("DELETE", "/v1/blocks/"+peerID, token, nil, 204)
+	request("DELETE", "/v1/blocks/"+peerID, token, nil, 404)
+	for _, accept := range []bool{false, true} {
+		pending := request("POST", "/v1/friends/requests", otherToken, map[string]string{"online_id": onlineID}, 201)
+		path := "/v1/friends/requests/" + pending["id"].(string)
+		if !accept {
+			request("DELETE", path, otherToken, nil, 204)
+			continue
+		}
+		request("POST", path+"/accept", token, nil, 204)
+		request("DELETE", "/v1/friends/"+peerID, token, nil, 204)
+	}
 	request("POST", "/v1/auth/logout", token, nil, 204)
 	request("GET", "/v1/profile", token, nil, 401)
 	request("POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": login["refresh_token"].(string)}, 401)

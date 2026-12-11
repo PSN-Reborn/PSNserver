@@ -24,7 +24,8 @@ No local Go commands ran.
 
 - [ ] Verify live SMTP delivery using deployment credentials. Recovery integration tests insert token verifiers to exercise consumption without contacting an external mail system.
 - [x] Publish [v0.1.0-rc.1](https://github.com/PSN-Reborn/PSNserver/releases/tag/v0.1.0-rc.1); [tagged build and smoke](https://github.com/PSN-Reborn/PSNserver/actions/runs/48867566535) passed and SHA-256 matched all three downloaded archives.
-- [x] [CI for `da229fa`](https://github.com/PSN-Reborn/PSNserver/actions/runs/48869381764) passed with browser PKCE consent and authenticated SMTP transport over a runner-local TLS fixture (without external provider credentials).
+- [x] [CI for `da229fa`](https://github.com/PSN-Reborn/PSNserver/actions/runs/48869381764) passed with browser PKCE consent and SMTP transport over a runner-local TLS fixture with certificate validation (without external provider credentials).
+- [x] [CI for `014ce54`](https://github.com/PSN-Reborn/PSNserver/actions/runs/48869756303) passed delegated route isolation and invalidation of access and refresh when a scope is removed from the client allowlist. [Cross-build](https://github.com/PSN-Reborn/PSNserver/actions/runs/48869756381) and [archive smoke](https://github.com/PSN-Reborn/PSNserver/actions/runs/48869756236) passed.
 - [ ] Publish and verify a stable release after remaining acceptance checks.
 - [ ] Complete request/response schema and security coverage for every route.
 - Device consent UI lives at configured `PSN_DEVICE_VERIFICATION_URI`; this repository supplies consent APIs. Realtime presence and delivery are single-process and best-effort.
