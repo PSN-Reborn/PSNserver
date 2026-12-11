@@ -116,7 +116,7 @@ func (s *server) deviceConsent(w http.ResponseWriter, r *http.Request) {
 	if *request.Approve {
 		decision, user = "approved", &userID
 	}
-	result, err := s.db.Exec(r.Context(), `UPDATE oauth_device_grants SET status=$1,user_id=$2
+	result, err := s.db.Exec(r.Context(), `UPDATE oauth_device_grants SET status=$1,user_id=$2,account_epoch=(SELECT account_epoch FROM users WHERE id=$2)
 WHERE user_code_hash=$3 AND client_id=$4 AND status='pending' AND expires_at>clock_timestamp()`, decision, user, auth.TokenHash(code), request.ClientID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error")
@@ -142,9 +142,10 @@ func (s *server) exchangeDevice(ctx context.Context, store sessions.Store, code,
 	var status string
 	var userID *string
 	var scopes []string
+	var epoch *int64
 	var expired, early bool
-	err = tx.QueryRow(ctx, `SELECT status,user_id,scopes,expires_at<=clock_timestamp(),poll_after>clock_timestamp()
-FROM oauth_device_grants WHERE device_hash=$1 AND client_id=$2 FOR UPDATE`, hash, clientID).Scan(&status, &userID, &scopes, &expired, &early)
+	err = tx.QueryRow(ctx, `SELECT status,user_id,scopes,account_epoch,expires_at<=clock_timestamp(),poll_after>clock_timestamp()
+FROM oauth_device_grants WHERE device_hash=$1 AND client_id=$2 FOR UPDATE`, hash, clientID).Scan(&status, &userID, &scopes, &epoch, &expired, &early)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sessions.Credentials{}, sessions.ErrInvalid
 	}
@@ -177,7 +178,7 @@ poll_after=clock_timestamp()+make_interval(secs => interval_seconds+$2) WHERE de
 	if _, err := tx.Exec(ctx, `DELETE FROM oauth_device_grants WHERE device_hash=$1`, hash); err != nil {
 		return sessions.Credentials{}, err
 	}
-	credentials, err := store.IssueOAuth(ctx, tx, *userID, clientID, scopes)
+	credentials, err := store.IssueOAuth(ctx, tx, *userID, clientID, scopes, *epoch)
 	if err != nil {
 		return sessions.Credentials{}, err
 	}

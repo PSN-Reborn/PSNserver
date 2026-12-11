@@ -155,7 +155,7 @@ func (s *server) completeRecovery(w http.ResponseWriter, r *http.Request) {
 	var userID string
 	err = tx.QueryRow(ctx, `WITH consumed AS (
 DELETE FROM account_email_tokens WHERE token_hash=$1 AND purpose='reset' AND expires_at>clock_timestamp() RETURNING user_id
-) UPDATE users SET password_hash=$2 WHERE id IN (SELECT user_id FROM consumed) AND status='active' AND email_verified_at IS NOT NULL RETURNING id`, auth.TokenHash(request.Token), hash).Scan(&userID)
+) UPDATE users SET password_hash=$2,account_epoch=account_epoch+1 WHERE id IN (SELECT user_id FROM consumed) AND status='active' AND email_verified_at IS NOT NULL RETURNING id`, auth.TokenHash(request.Token), hash).Scan(&userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusBadRequest, "invalid recovery token")
 		return

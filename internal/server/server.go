@@ -70,6 +70,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("GET /v1/status", s.status)
+	mux.HandleFunc("PATCH /v1/admin/users/{id}/status", s.moderateAccount)
 	mux.HandleFunc("POST /v1/auth/register", s.register)
 	mux.HandleFunc("POST /v1/auth/login", s.login)
 	mux.HandleFunc("POST /v1/auth/logout", s.logout)

@@ -50,7 +50,7 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(context.Background())
 	// Compare-and-swap prevents two concurrent changes from overwriting each
 	// other after both verified the previous password outside the transaction.
-	result, err := tx.Exec(r.Context(), `UPDATE users SET password_hash=$1 WHERE id=$2 AND password_hash=$3 AND status='active'`, newHash, id, previousHash)
+	result, err := tx.Exec(r.Context(), `UPDATE users SET password_hash=$1,account_epoch=account_epoch+1 WHERE id=$2 AND password_hash=$3 AND status='active'`, newHash, id, previousHash)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not change password")
 		return

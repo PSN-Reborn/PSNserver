@@ -101,7 +101,8 @@ func (s *server) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 	if *request.Approve {
 		code, err := auth.NewToken()
 		if err == nil {
-			_, err = s.db.Exec(r.Context(), `INSERT INTO oauth_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,code_challenge,expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '60 seconds')`, auth.TokenHash(code), request.ClientID, userID, request.RedirectURI, scopes, request.Challenge)
+			_, err = s.db.Exec(r.Context(), `INSERT INTO oauth_authorization_codes(code_hash,client_id,user_id,redirect_uri,scope,code_challenge,expires_at,account_epoch)
+SELECT $1,$2,id,$4,$5,$6,now()+interval '60 seconds',account_epoch FROM users WHERE id=$3 AND status='active'`, auth.TokenHash(code), request.ClientID, userID, request.RedirectURI, scopes, request.Challenge)
 		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "server_error")
@@ -258,7 +259,8 @@ func (s *server) exchangeCode(ctx context.Context, store sessions.Store, form ur
 	defer tx.Rollback(context.Background())
 	var userID string
 	var scopes []string
-	err = tx.QueryRow(ctx, `DELETE FROM oauth_authorization_codes WHERE code_hash=$1 AND client_id=$2 AND redirect_uri=$3 AND code_challenge=$4 AND expires_at>clock_timestamp() RETURNING user_id,scope`, auth.TokenHash(code), clientID, form.Get("redirect_uri"), challenge).Scan(&userID, &scopes)
+	var epoch int64
+	err = tx.QueryRow(ctx, `DELETE FROM oauth_authorization_codes WHERE code_hash=$1 AND client_id=$2 AND redirect_uri=$3 AND code_challenge=$4 AND expires_at>clock_timestamp() RETURNING user_id,scope,account_epoch`, auth.TokenHash(code), clientID, form.Get("redirect_uri"), challenge).Scan(&userID, &scopes, &epoch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sessions.Credentials{}, sessions.ErrInvalid
 	}
@@ -268,7 +270,7 @@ func (s *server) exchangeCode(ctx context.Context, store sessions.Store, form ur
 	if _, ok := validOAuthScopes(strings.Join(scopes, " "), allowed); !ok {
 		return sessions.Credentials{}, sessions.ErrInvalid
 	}
-	credentials, err := store.IssueOAuth(ctx, tx, userID, clientID, scopes)
+	credentials, err := store.IssueOAuth(ctx, tx, userID, clientID, scopes, epoch)
 	if err != nil {
 		return sessions.Credentials{}, err
 	}

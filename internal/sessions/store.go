@@ -68,9 +68,9 @@ func (s Store) Create(ctx context.Context, userID, clientID, verifiedHash string
 
 // IssueOAuth joins the grant transaction so consuming a grant and creating its
 // token family either both commit or both roll back.
-func (s Store) IssueOAuth(ctx context.Context, tx pgx.Tx, userID, clientID string, scopes []string) (Credentials, error) {
+func (s Store) IssueOAuth(ctx context.Context, tx pgx.Tx, userID, clientID string, scopes []string, epoch int64) (Credentials, error) {
 	var active bool
-	err := tx.QueryRow(ctx, `SELECT status='active' FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&active)
+	err := tx.QueryRow(ctx, `SELECT status='active' AND account_epoch=$2 FROM users WHERE id=$1 FOR UPDATE`, userID, epoch).Scan(&active)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !active) {
 		return Credentials{}, ErrInvalid
 	}
