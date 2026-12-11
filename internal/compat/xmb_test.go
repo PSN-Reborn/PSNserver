@@ -116,3 +116,23 @@ func TestXMBNetworkProbes(t *testing.T) {
 		t.Fatalf("upload probe: status %d, bytes %d", response.Code, response.Body.Len())
 	}
 }
+
+func TestClockTicket(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterXMBResources(mux)
+	request := httptest.NewRequest("POST", "/nav/auth", strings.NewReader("type=0&serviceid=SCEI-0"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Header().Get("X-I-5-Status") != "OK" || response.Header().Get("Content-Type") != "application/x-i-5-ticket" {
+		t.Fatalf("clock ticket response: %d %v", response.Code, response.Header())
+	}
+	if len(response.Body.Bytes()) < 100 || string(response.Body.Bytes()[:4]) != "@\x00\x00\x00" {
+		t.Fatalf("invalid clock ticket framing: %x", response.Body.Bytes()[:minInt(len(response.Body.Bytes()), 8)])
+	}
+}
+
+func minInt(a, b int) int {
+	if a < b { return a }
+	return b
+}
