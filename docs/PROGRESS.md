@@ -46,4 +46,4 @@ Migration 008 adds email verification and verified-account password recovery. SM
 
 Migration 009 adds audited administrator moderation, account epochs for OAuth/session invalidation, loopback Prometheus metrics, and configurable structured log level. Hosted verification pending.
 
-Remaining: hosted verification of latest migration 009/API docs commit; GitHub Release publication requires a maintainer-created semantic version tag. No unsupported feature is marked complete here.
+Remaining: hosted verification of latest migration 009/API docs commit; GitHub Release publication requires a maintainer-created semantic version tag. Docker integration job now runs in CI. No unsupported feature is marked complete here.

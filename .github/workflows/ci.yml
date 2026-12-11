@@ -6,6 +6,15 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose run --build --rm server migrate
+      - run: docker compose up -d server
+      - run: curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/readyz | jq -e '.status == "ready"'
+      - if: always()
+        run: docker compose logs && docker compose down --volumes
   test:
     runs-on: ubuntu-latest
     services:

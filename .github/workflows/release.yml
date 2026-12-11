@@ -151,3 +151,5 @@ jobs:
           files: |
             dist/*
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
