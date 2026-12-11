@@ -165,6 +165,10 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if result := syncTrophy(unlock); result.Code != 200 || !strings.Contains(result.Body.String(), unlock) {
 			t.Fatalf("native trophy sync: %d %s", result.Code, result.Body.String())
 		}
+		summary := post("/trophy/sec/get_multi_user_info_privacy", "text/xml", "<nptrophy><ticket>"+base64.StdEncoding.EncodeToString(ticket.Body.Bytes())+"</ticket></nptrophy>", true)
+		if summary.Code != 200 || !strings.Contains(summary.Body.String(), "<point>15</point>") {
+			t.Fatalf("native trophy summary: %d %s", summary.Code, summary.Body.String())
+		}
 		if _, err := pool.Exec(ctx, `UPDATE users SET account_epoch=account_epoch+1 WHERE id=$1`, registered["id"]); err != nil {
 			t.Fatal(err)
 		}

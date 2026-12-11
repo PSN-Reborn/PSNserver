@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"net/http"
@@ -31,6 +32,94 @@ type nativeTrophy struct {
 }
 
 var nativeTrophyGrades = [...]string{"bronze", "silver", "gold", "platinum"}
+
+type nativeTrophyCounts struct {
+	Bronze   int `xml:"bronze,attr"`
+	Silver   int `xml:"silver,attr"`
+	Gold     int `xml:"gold,attr"`
+	Platinum int `xml:"platinum,attr"`
+}
+
+type nativeTrophyLevel struct {
+	Number int `xml:",chardata"`
+	Base   int `xml:"base,attr"`
+	Next   int `xml:"next,attr"`
+}
+
+func (s *server) nativeTrophySummary(w http.ResponseWriter, r *http.Request, signer *compat.NativeTicketSigner) {
+	request, id, ok := readNativeTicket(w, r, signer)
+	if !ok {
+		return
+	}
+	if request.XMLName != (xml.Name{Local: "nptrophy"}) {
+		http.Error(w, "invalid trophy request", http.StatusBadRequest)
+		return
+	}
+	target := id.OnlineID
+	if request.JID != "" {
+		target, _, _ = strings.Cut(request.JID, "@")
+		if raw, err := base64.StdEncoding.DecodeString(request.JID); err == nil && len(raw) >= 16 {
+			target = strings.TrimRight(string(raw[:16]), "\x00")
+		}
+		if !onlineIDPattern.MatchString(target) {
+			http.Error(w, "invalid trophy JID", http.StatusBadRequest)
+			return
+		}
+	}
+	var active, visible bool
+	var counts nativeTrophyCounts
+	err := s.db.QueryRow(r.Context(), `WITH viewer AS (
+		SELECT id FROM users WHERE id=$1 AND account_epoch=$2 AND online_id=$3 AND status='active'
+	), target AS (
+		SELECT u.id FROM users u JOIN profiles p ON p.user_id=u.id CROSS JOIN viewer v
+		WHERE u.online_id_normalized=$4 AND u.status='active'
+		AND (u.id=v.id OR p.privacy='public' OR (p.privacy='friends' AND EXISTS (
+			SELECT 1 FROM friendships f WHERE f.user_id=v.id AND f.friend_id=u.id
+		))) AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE
+			(b.blocker_id=v.id AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=v.id))
+	) SELECT EXISTS (SELECT 1 FROM viewer), EXISTS (SELECT 1 FROM target),
+		count(*) FILTER (WHERE d.grade='bronze'), count(*) FILTER (WHERE d.grade='silver'),
+		count(*) FILTER (WHERE d.grade='gold'), count(*) FILTER (WHERE d.grade='platinum')
+	FROM target t JOIN trophy_unlocks u ON u.user_id=t.id JOIN trophy_definitions d USING (game_id,trophy_id)
+	WHERE u.game_id ~ '^NPWR[0-9]{5}_[0-9]{2}$' AND u.trophy_id<1024`,
+		id.AccountID, id.Epoch, id.OnlineID, strings.ToLower(target)).
+		Scan(&active, &visible, &counts.Bronze, &counts.Silver, &counts.Gold, &counts.Platinum)
+	if err != nil {
+		http.Error(w, "trophy service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !active {
+		http.Error(w, "invalid ticket", http.StatusUnauthorized)
+		return
+	}
+	if !visible {
+		http.NotFound(w, r)
+		return
+	}
+	points := counts.Bronze*15 + counts.Silver*30 + counts.Gold*90 + counts.Platinum*180
+	type summary struct {
+		JID    string             `xml:"jid,attr"`
+		Points int                `xml:"point"`
+		Level  nativeTrophyLevel  `xml:"level"`
+		Counts nativeTrophyCounts `xml:"types"`
+	}
+	writeNativeXML(w, struct {
+		XMLName xml.Name `xml:"nptrophy"`
+		Result  string   `xml:"result,attr"`
+		Info    summary  `xml:"list>info"`
+	}{Result: "00", Info: summary{JID: request.JID, Points: points, Level: legacyTrophyLevel(points), Counts: counts}})
+}
+
+func legacyTrophyLevel(points int) nativeTrophyLevel {
+	thresholds := [...]int{0, 200, 600, 1200, 2400, 4000, 6000, 8000, 10000, 12000, 14000, 16000}
+	for index, next := range thresholds[1:] {
+		if points < next {
+			return nativeTrophyLevel{Number: index + 1, Base: thresholds[index], Next: next}
+		}
+	}
+	extra := (points - 16000) / 8000
+	return nativeTrophyLevel{Number: 12 + extra, Base: 16000 + extra*8000, Next: 24000 + extra*8000}
+}
 
 func (s *server) nativeSyncTrophies(w http.ResponseWriter, r *http.Request, signer *compat.NativeTicketSigner) {
 	request, id, ok := readNativeTicket(w, r, signer)
