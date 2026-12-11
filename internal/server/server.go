@@ -80,6 +80,8 @@ func New(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (http.Handler
 	mux.HandleFunc("GET /v1/messages/unread", s.unreadMessages)
 	mux.HandleFunc("GET /v1/messages/conversations/{id}", s.messageHistory)
 	mux.HandleFunc("POST /v1/messages/{id}/read", s.readMessage)
+	mux.HandleFunc("POST /v1/trophies/{game}/sync", s.syncTrophies)
+	mux.HandleFunc("GET /v1/trophies/{game}", s.listTrophies)
 	mux.HandleFunc("DELETE /v1/blocks/{id}", s.unblockUser)
 	return requestLimit(limitRequests(mux)), nil
 }

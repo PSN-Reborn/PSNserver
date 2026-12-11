@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +100,41 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	otherAccount := request("POST", "/v1/auth/register", "", map[string]string{"online_id": otherOnlineID, "email": otherEmail, "password": "strong test password", "display_name": "Second User"}, 201)
 	otherLogin := request("POST", "/v1/auth/login", "", map[string]string{"email": otherEmail, "password": "strong test password"}, 200)
 	otherToken := otherLogin["access_token"].(string)
+	game := "TEST-" + strings.ToUpper(id[:8])
+	if _, err := pool.Exec(ctx, `INSERT INTO trophy_games(id,title) VALUES($1,'Integration Game')`, game); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO trophy_definitions(game_id,trophy_id,title,grade) VALUES($1,0,'First','bronze'),($1,1,'Second','silver')`, game); err != nil {
+		t.Fatal(err)
+	}
+	trophyPath := "/v1/trophies/" + game
+	unlockedAt := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	unlock := func(ids ...int) map[string]any {
+		items := make([]map[string]any, 0, len(ids))
+		for _, trophyID := range ids {
+			items = append(items, map[string]any{"trophy_id": trophyID, "unlocked_at": unlockedAt})
+		}
+		return map[string]any{"unlocks": items}
+	}
+	request("POST", trophyPath+"/sync", "", unlock(0), 401)
+	request("POST", trophyPath+"/sync", token, unlock(0, 900), 404)
+	firstSync := request("POST", trophyPath+"/sync", token, unlock(0), 200)
+	if firstSync["inserted"] != float64(1) {
+		t.Fatal("failed batch did not roll back or unlock was not stored")
+	}
+	retrySync := request("POST", trophyPath+"/sync", token, unlock(0), 200)
+	if retrySync["existing"] != float64(1) {
+		t.Fatal("trophy retry duplicated unlock")
+	}
+	for _, account := range []struct {
+		token string
+		count float64
+	}{{token, 1}, {otherToken, 0}} {
+		summary := request("GET", trophyPath, account.token, nil, 200)
+		if summary["total"] != float64(2) || summary["unlocked"] != account.count || len(summary["trophies"].([]any)) != 2 {
+			t.Fatalf("unexpected trophy summary: %v", summary)
+		}
+	}
 	friendRequest := request("POST", "/v1/friends/requests", token, map[string]string{"online_id": otherOnlineID}, 201)
 	request("POST", "/v1/friends/requests", token, map[string]string{"online_id": otherOnlineID}, 409)
 	request("POST", "/v1/friends/requests", otherToken, map[string]string{"online_id": onlineID}, 409)

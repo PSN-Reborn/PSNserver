@@ -34,4 +34,6 @@ Commit `62ea139567741038fd0cfead764c1f0882018aa4` passed CI run 48841157365 and 
 
 Persistent messaging added next: migration 004, idempotent sends, friendship/block authorization, history, recipient-only read state, unread counts. Two-user API tests added; these changes await CI. Realtime and rate limiting remain outstanding.
 
+Migration 005 and trophy endpoints now add catalog-backed, idempotent batch unlock sync and per-user game summaries. Tests add catalog setup, invalid batch rollback, duplicate sync, and account isolation. CI verification pending.
+
 Device authorization, client scopes, profile writes/search, friends, blocks, presence, messaging, trophies, admin, email workflows, WebSocket, OpenAPI, Docker release packaging, Windows runtime smoke test, and full two-user integration test.
