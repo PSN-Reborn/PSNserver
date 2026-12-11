@@ -57,14 +57,14 @@ func (s *server) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		ClientID      string `json:"client_id"`
-		RedirectURI   string `json:"redirect_uri"`
-		ResponseType  string `json:"response_type"`
-		Scope         string `json:"scope"`
-		State         string `json:"state"`
-		Challenge     string `json:"code_challenge"`
-		Method        string `json:"code_challenge_method"`
-		Approve       *bool  `json:"approve"`
+		ClientID     string `json:"client_id"`
+		RedirectURI  string `json:"redirect_uri"`
+		ResponseType string `json:"response_type"`
+		Scope        string `json:"scope"`
+		State        string `json:"state"`
+		Challenge    string `json:"code_challenge"`
+		Method       string `json:"code_challenge_method"`
+		Approve      *bool  `json:"approve"`
 	}
 	if !decodeJSON(w, r, &request) {
 		return
