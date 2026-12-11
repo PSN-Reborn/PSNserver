@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"net/url"
 	"os"
 	"time"
 )
@@ -11,6 +12,7 @@ type Config struct {
 	DatabaseURL string
 	LogLevel    string
 	SessionTTL  time.Duration
+	DeviceVerificationURI string
 }
 
 func Load() (Config, error) {
@@ -19,9 +21,17 @@ func Load() (Config, error) {
 		DatabaseURL: os.Getenv("PSN_DATABASE_URL"),
 		LogLevel:    envOr("PSN_LOG_LEVEL", "info"),
 		SessionTTL:  15 * time.Minute,
+		DeviceVerificationURI: os.Getenv("PSN_DEVICE_VERIFICATION_URI"),
 	}
 	if c.DatabaseURL == "" {
 		return Config{}, errors.New("PSN_DATABASE_URL is required")
+	}
+	if c.DeviceVerificationURI != "" {
+		u, err := url.Parse(c.DeviceVerificationURI)
+		if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
+			(u.Scheme != "https" && (u.Scheme != "http" || (u.Hostname() != "127.0.0.1" && u.Hostname() != "::1"))) {
+			return Config{}, errors.New("PSN_DEVICE_VERIFICATION_URI must be an HTTPS or loopback HTTP URL")
+		}
 	}
 	if value := os.Getenv("PSN_SESSION_TTL"); value != "" {
 		duration, err := time.ParseDuration(value)

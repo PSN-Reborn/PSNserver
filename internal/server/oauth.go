@@ -189,6 +189,8 @@ func (s *server) oauthToken(w http.ResponseWriter, r *http.Request) {
 	switch r.PostForm.Get("grant_type") {
 	case "authorization_code":
 		credentials, err = s.exchangeCode(r.Context(), store, r.PostForm, clientID, allowed)
+	case "urn:ietf:params:oauth:grant-type:device_code":
+		credentials, err = s.exchangeDevice(r.Context(), store, r.PostForm.Get("device_code"), clientID, allowed)
 	case "refresh_token":
 		if r.PostForm.Has("scope") {
 			writeError(w, http.StatusBadRequest, "invalid_scope")
@@ -197,6 +199,11 @@ func (s *server) oauthToken(w http.ResponseWriter, r *http.Request) {
 		credentials, err = store.RotateOAuth(r.Context(), r.PostForm.Get("refresh_token"), clientID)
 	default:
 		writeError(w, http.StatusBadRequest, "unsupported_grant_type")
+		return
+	}
+	var deviceError deviceGrantError
+	if errors.As(err, &deviceError) {
+		writeError(w, http.StatusBadRequest, string(deviceError))
 		return
 	}
 	if errors.Is(err, sessions.ErrInvalid) {
