@@ -27,6 +27,7 @@ import (
 	"github.com/PSN-Reborn/PSNserver/internal/compat"
 	"github.com/PSN-Reborn/PSNserver/internal/config"
 	"github.com/PSN-Reborn/PSNserver/internal/database"
+	"github.com/PSN-Reborn/PSNserver/internal/realtime"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -144,7 +145,7 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Run("XMPP bind and roster", func(t *testing.T) {
-			s := &server{db: pool, shutdown: ctx}
+			s := &server{db: pool, shutdown: ctx, hub: realtime.NewHub()}
 			client, peer := net.Pipe()
 			defer client.Close()
 			go s.serveNativeXMPP(peer, signer)
@@ -154,8 +155,10 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			reader := bufio.NewReader(client)
 			exchange := func(input, suffix string) string {
 				t.Helper()
-				if _, err := io.WriteString(client, input); err != nil {
-					t.Fatal(err)
+				if input != "" {
+					if _, err := io.WriteString(client, input); err != nil {
+						t.Fatal(err)
+					}
 				}
 				var output strings.Builder
 				for !strings.HasSuffix(output.String(), suffix) {
@@ -180,6 +183,51 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			}
 			if got := exchange(`<iq type="get" id="friends"><query xmlns="`+xmppRoster+`"/></iq>`, `</iq>`); !strings.Contains(got, `<query xmlns="jabber:iq:roster"></query>`) {
 				t.Fatal(got)
+			}
+			friendName := "F" + id[:8]
+			friend := request("POST", "/v1/auth/register", "", map[string]string{
+				"online_id": friendName, "email": "friend-" + email, "password": account["password"], "display_name": "Native Friend",
+			}, 201)
+			address := friendName + "@us.np.np.playstation.net"
+			if _, err := io.WriteString(client, `<presence type="subscribe" to="`+address+`"/>`); err != nil {
+				t.Fatal(err)
+			}
+			exchange(`<iq type="get" id="sync"><ping xmlns="urn:xmpp:ping"/></iq>`, `</iq>`)
+			var requestID string
+			if err := pool.QueryRow(ctx, `SELECT id FROM friend_requests WHERE sender_id=$1 AND recipient_id=$2`, registered["id"], friend["id"]).Scan(&requestID); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.mutateNativeFriend(compat.TicketIdentity{AccountID: friend["id"].(string), OnlineID: friendName, Epoch: 0}, onlineID+"@us.np.np.playstation.net", "subscribed"); err != nil {
+				t.Fatal(err)
+			}
+			if got := exchange(`<iq type="get" id="friends"><query xmlns="`+xmppRoster+`"/></iq>`, `</iq>`); !strings.Contains(got, address) {
+				t.Fatal(got)
+			}
+			incomingID, err := auth.NewID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := s.storeMessage(ctx, friend["id"].(string), registered["id"].(string), incomingID, "Hello from a friend", nil); err != nil {
+				t.Fatal(err)
+			}
+			fetch := `<iq type="get" id="stored"><fetch xmlns="` + xmppStored + `"/></iq>`
+			exchange(fetch, `</iq>`)
+			if got := exchange("", `</message>`); !strings.Contains(got, "Hello from a friend") || !strings.Contains(got, `delay="1"`) {
+				t.Fatal(got)
+			}
+			exchange(fetch, `</iq>`)
+			if got := exchange(`<iq type="get" id="sync"><ping xmlns="urn:xmpp:ping"/></iq>`, `</iq>`); strings.Contains(got, "Hello from a friend") {
+				t.Fatal("message delivered twice")
+			}
+			stanza := `<message type="chat" id="out" to="` + address + `"><body>Reply</body></message>`
+			exchange(stanza+stanza+`<iq type="get" id="sync"><ping xmlns="urn:xmpp:ping"/></iq>`, `</iq>`)
+			var count int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM messages WHERE sender_id=$1 AND recipient_id=$2 AND body='Reply'`, registered["id"], friend["id"]).Scan(&count); err != nil || count != 1 {
+				t.Fatalf("native message deduplication: count=%d err=%v", count, err)
+			}
+			exchange(`<presence type="unsubscribe" to="`+address+`"/><iq type="get" id="friends"><query xmlns="`+xmppRoster+`"/></iq>`, `</iq>`)
+			if _, err := pool.Exec(ctx, `DELETE FROM messages WHERE (sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1)`, registered["id"], friend["id"]); err != nil {
+				t.Fatal(err)
 			}
 		})
 		readProfile := func(raw []byte) *httptest.ResponseRecorder {

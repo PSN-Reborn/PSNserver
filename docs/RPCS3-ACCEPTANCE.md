@@ -87,8 +87,8 @@ presence, and messaging remain separate results.
 
 ## Current blockers
 
-- Pier requires a trusted CA and certificate-pin setup; public HTTPS currently
-  has an unresolved Cloudflare 523.
+- Public HTTPS readiness passes. Pier's ability to trust the endpoints under
+  normal client verification remains unverified.
 - Native ticket cryptography in PSN Reborn is project-owned Ed25519. Sony/Pier
   acceptance remains unverified.
 - Public Pier binary does not exist, so build must happen on test host.
