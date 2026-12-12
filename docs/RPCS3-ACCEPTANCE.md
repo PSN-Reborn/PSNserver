@@ -310,7 +310,36 @@ presence, and messaging remain separate results.
   request. The self-profile reader now uses the signed extension boundary in
   this fixed-size buffer and verifies the entire ticket up to that boundary.
   PostgreSQL tests cover both kinds of trailing bytes and modified signatures.
-  Live profile display remains unverified.
+  At 17:42:58 UTC the live client received a 490-byte NAV ticket and its
+  self-profile request returned HTTP 200 with 297 bytes. VSH then retried
+  DNS for `updptl.us.np.community.playstation.net` and, about 62 seconds after
+  the first lookup, tried `us.us.np.communication.playstation.net` before
+  the sign-in timeout. Patch 1.7 routes the playtime POST to Reborn HTTPS
+  and passes the Reborn hostname to the XMPP connection on TCP 5223 while
+  preserving the logical JID domain. The Reborn XMPP listener negotiated
+  TLS 1.2 with Windows trust and advertised `I5R-TICKET-AUTH`. At 17:48:49
+  UTC, patch 1.7 received HTTP 200 for NAV and self-profile. RPCS3 logged a
+  connection attempt to Reborn TCP 5223, but still retried the Sony playtime
+  hostname. The URL dispatch table has two playtime builders (operations 20
+  and 23). Patch 1.8 redirects both, along with console-info and media-info.
+  At 17:57:48 UTC, patch 1.8 received HTTP 200 for NAV, self-profile and
+  console-info. VSH retried `static-resource.np.community.playstation.net`
+  for about 31 seconds, then opened a Reborn TCP 5223 connection and closed
+  it after about 130 ms. XMB displayed `8002A535`. In the 4.93 VSH, one
+  source of this code is the XMPP TLS connect/error path at `0x001CBCB4`–
+  `0x001CBCEC`. This does not identify a specific TLS alert. The HTTPS and
+  XMPP listeners present the same leaf certificate, but accept different
+  TLS 1.2 ciphers. Patch 1.9 redirects the basic timer GET to
+  `/np/resource/basic/ttl.xml` at the Reborn HTTPS origin (HTTP 200 in
+  a standalone check). RPCS3 applied all 55 entries and detected USB
+  DualShock 4. At 18:04:50 UTC, the live timer GET returned HTTP 200. On
+  TCP 5223 the VSH ClientHello offered TLS 1.2 with RSA key exchange only;
+  the listener returned fatal alert 40 before sending its certificate.
+  The XMPP listener now also supports `TLS_RSA_WITH_AES_128_CBC_SHA`.
+  After deployment at 18:08:28 UTC, OpenSSL negotiated `AES128-SHA` and
+  verified the hostname and certificate; a probe with the 4.93 CA bundle
+  received the `I5R-TICKET-AUTH` stream feature. A live XMB sign-in after
+  this server change and visible profile remain unverified.
 - Mapping `auth.np.ac.playstation.net` to the gateway IP fails hostname
   validation (`SEC_E_WRONG_PRINCIPAL` with Windows trust). Changing DNS alone
   does not make the endpoint valid for that hostname.
