@@ -181,6 +181,128 @@ presence, and messaging remain separate results.
   The VPS database recorded one account and one profile in that Confirm
   window. The corrected server passed the PostgreSQL registration test and
   was deployed at 14:40 UTC. TLS 1.2 was verified again with the firmware CAs.
+- At 14:45:14 UTC `Use an Existing Account` reached `bindAccount.action`
+  and received its 100-byte success payload. No `/nav/auth` POST reached the
+  VPS on that attempt. RPCS3 froze in `SceLoginServiceMain` at VSH PC
+  `0x00588588`, where `stdu r1,-0xf0(r1)` crossed into an unmapped stack page.
+  The thread ID matched `SceThreadPoolNpDormant8`, created with an 8 KiB
+  stack. The local VSH 4.93 patch version 1.1 increases the stack for that
+  pool to 24 KiB at `0x000D59C8`. RPCS3 logged all five patch entries applied
+  after restarting. Sign-in with the patched stack remains unverified.
+- With the 24 KiB stack, sign-in no longer froze but returned `8002A280`.
+  The VPS capture confirmed TLS 1.2 traffic for the update-list fetch, which
+  returned HTTP 200; no `/nav/auth` request reached nginx. The RPCS3 log
+  recorded both `SceNpAacWorker` calls to `sys_ss_virtual_trm_manager(0x200e)`.
+  The emulator stub returns success without writing the output buffer. VSH
+  checks eight bytes of that buffer at `0x22f184` and `0x22f1d0`; the second
+  mismatch returns `0x8002a280` at `0x22f1dc`. Local VSH patch version 1.2
+  branches from `0x22f138` to `0x22f1fc` for the private PSN Reborn endpoint,
+  which does not require the legacy platform passphrase. The TLS verification
+  path is unchanged. Live sign-in with this patch is pending.
+- With VSH patch 1.2, sign-in reached the NAV HTTPS connection but returned
+  `80710A06`; nginx still saw no `/nav/auth` POST. The worker reached the
+  NAV-specific Sony certificate callback, registered at `0x22efc4`. It
+  checks for `SCEI DNAS Root 05` or tries a second TRM-backed platform
+  passphrase, which the RPCS3 stub does not provide. Local VSH patch 1.3
+  omits registration of that callback on the Reborn NAV client. The standard
+  libhttp TLS verification path remains in use. Live sign-in is pending.
+- At 15:05 UTC, VSH patch 1.3 reached `/nav/auth` over HTTPS. Nginx recorded
+  replies of 0, 272, and 0 bytes, all HTTP 200. The 272-byte reply was the
+  clock ticket; the other replies did not contain a ticket. XMB displayed
+  `8002A214`. NAV rejection diagnostics were deployed at 15:07 UTC, with
+  field lengths and validation flags only, to distinguish request format
+  errors from account credential rejection on the next attempt.
+- At 15:08 UTC, both NAV account requests passed request validation and
+  reached account authentication, which rejected them. Both login and
+  password fields were present. The clock request still returned 272 bytes.
+  No account ticket was issued, so firmware ticket acceptance is unverified.
+- At 15:33 UTC, both NAV account requests reached the account lookup, but
+  neither matched an email in PostgreSQL. The account created during the
+  earlier registration run is present and active. The saved login ID in the
+  local XMB profile is binary; the registry value does not establish which
+  login ID VSH sent. No credential values were recorded. A synthetic
+  request confirmed nginx forwards `X-I-5-Status: NG; reason=14`; VSH parses
+  that reason as hexadecimal at `0x22f4d8` and combines it with `0x8002a200`
+  at `0x22f4f8`, producing the observed `8002A214`.
+- At 15:40:41 and 15:40:43 UTC the live NAV requests again reached the
+  account lookup with no email match. The clock request still succeeded.
+- At 15:46 UTC a direct HTTPS request with the test account and its password
+  returned `X-I-5-Status: OK` and a 480-byte account ticket. A separate invalid
+  login probe confirmed the deployed `NG; reason=21` reply, which maps to
+  `SCE_NP_AUTH_ERROR_INVALID_CREDENTIAL` (`8002A221`). XMB still needs to send
+  the same login ID and accept the issued ticket.
+- At 15:48 UTC the live login still found no matching email. On VSH 4.93,
+  the `reason=21` response displayed Sony's device setup password QR screen.
+  The server restored `reason=14` at 15:49 UTC to avoid that screen; a live
+  HTTPS probe confirmed the restored header. Reborn account authentication
+  is unchanged. The rejection log now reports login format flags without
+  recording field values.
+- At 15:51:47 UTC XMB received a 490-byte account ticket from `/nav/auth`.
+  XMB then displayed “You cannot sign in using another user's sign-in ID
+  (e-mail address).” The `accountid` in local user `00000001` matches the
+  account ID bytes written by the server to the ticket envelope; local
+  user `00000002` has no saved account binding. The comparison VSH actually
+  makes after receiving the ticket has not been verified.
+- At 15:54:10 and 15:54:12 UTC NAV rejected the submitted 23-byte login ID:
+  no matching account was found. The test account email is 22 bytes.
+  No new `bindAccount.action` reached nginx, and RPCS3 was still accessing
+  local user `00000001`, so this attempt did not verify the second profile.
+- At 15:58:31 UTC `Use an Existing Account` from local user `kosmos`
+  returned the 100-byte successful `bindAccount.action` reply. RegCam then
+  reported that the account is already associated with another local user.
+  This is consistent with the matching `accountid` saved under `Kernel`.
+  No subsequent NAV sign-in reached the VPS from this attempt.
+- The VSH 4.93 ticket parameter table at `0x684558` defines the account ID
+  as parameter 4 (tag `0x0002`, length 8); the Reborn ticket envelope uses
+  that tag and length. This confirms the field layout only. It does not
+  establish that VSH parsed or accepted the full ticket or its signature.
+- At 16:01:13 and 16:01:15 UTC NAV again rejected a 23-byte login ID with
+  no email match. The only ticket issued in the sequence was for clock
+  synchronization. This attempt did not reach ticket acceptance in VSH.
+- At 16:02:47 and 16:02:49 UTC NAV again received a 23-byte login ID and
+  found no matching account. A later synthetic HTTPS probe independently
+  confirmed the `NG; reason=14` header and empty body. These checks cover
+  rejection handling; they do not validate the successful account ticket.
+- At 16:07:58 and 16:08:00 UTC a temporary comparison established that
+  removing one non-NUL ASCII control byte at offset 0 produced the exact
+  normalized test email on both requests. NAV now strips one leading
+  non-NUL ASCII control byte from `loginid` before authentication. The
+  PostgreSQL test covers successful authentication with the prefix, wrong
+  password rejection, and rejection of an embedded control byte. The fix
+  was deployed at 16:09 UTC with the temporary diagnostics disabled.
+- At 16:12:13 UTC the next live sign-in from `Kernel` received a 490-byte
+  NAV account ticket. XMB then displayed the other user's Sign-In ID
+  dialog. In local VSH 4.93, the branch at `0x244d54`–`0x244d5c` maps
+  `0x8002a303` to `msg_same_id_signin` at `0x244f90`. This identifies the
+  displayed error path, but not the upstream cause of the conflict.
+- A subsequent live trace recorded NAV receiving 490 bytes and the sign-in
+  callback returning `SCE_NP_ERROR_VARIANT_ACCOUNT_ID` (`0x8002aa0d`). VSH
+  emits that status at `0x1bb944` when a nonzero expected account ID in
+  `r31` differs from ticket parameter 4 in `r30` (`cmpd` at `0x1bb93c`).
+  The runtime comparison showed that the parsed ticket ID matches the
+  server; the local expected ID did not match and was not byte-reversed.
+  VSH prepares the local ID at `0x243154` via `0x1f7294` and a signed
+  hexadecimal conversion. The test account has its high bit set. Local
+  patch 1.4 changes only the account-ID conversion call at `0x1f7280` to
+  the unsigned 64-bit parser. RPCS3 reported all eight changes applied.
+- At 16:49:34 UTC, the patched client received a 490-byte NAV ticket and
+  advanced to `SceNpMain`, which retried DNS for
+  `getprof.us.np.community.playstation.net`. The VSH URL builder at `0x221138`
+  selects `POST /basic_view/sec/get_self_profile`. Local patch 1.5 changes
+  that URL builder to use `https://psn.lcereborn.xyz` with the original
+  path, method, and HTTP client. At 16:57:46 UTC, the deployed handler
+  rejected an invalid ticket over verified HTTPS with HTTP 401. RPCS3
+  reported all 31 VSH patch entries applied. At 17:01:09 UTC NAV issued
+  another 490-byte ticket. `SceNpMain` then connected to the Reborn gateway
+  on port 443 and closed the connection during TLS, before nginx received
+  a profile POST. XMB reported `80710A06`. The community HTTP client registers
+  a separate Sony DNAS callback at `0x22c504`; the callback at `0x22c8bc`
+  requires the Sony DNAS root or recognizes selected Sony host prefixes.
+  Local patch 1.6 omits that registration, retaining libhttp's default
+  certificate and hostname verification. RPCS3 applied all 32 entries.
+  At 17:04:27 UTC the client received a 490-byte NAV ticket and sent the
+  self-profile POST over HTTPS. The gateway returned HTTP 401 and XMB
+  displayed `80710028`. Profile display remains unverified.
 - Mapping `auth.np.ac.playstation.net` to the gateway IP fails hostname
   validation (`SEC_E_WRONG_PRINCIPAL` with Windows trust). Changing DNS alone
   does not make the endpoint valid for that hostname.
