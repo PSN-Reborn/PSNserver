@@ -376,8 +376,15 @@ func serveNavAuth(w http.ResponseWriter, r *http.Request, signer *NativeTicketSi
 		http.Error(w, "HTTPS required", http.StatusForbidden)
 		return
 	}
-	id, err := authenticate(r.Context(), r.PostForm.Get("loginid"), r.PostForm.Get("password"))
+	login := r.PostForm.Get("loginid")
+	// XMB 4.93 can prefix the sign-in ID with a single non-NUL ASCII control byte.
+	if len(login) > 0 && (login[0] > 0 && login[0] < ' ' || login[0] == 0x7f) {
+		login = login[1:]
+	}
+	id, err := authenticate(r.Context(), login, r.PostForm.Get("password"))
 	if errors.Is(err, ErrNativeCredentials) {
+		// PS3 4.93 uses reason 0x21 to show Sony's device setup password screen.
+		// Reborn accepts its own account password, so use the generic sign-in error.
 		writeNavError(w, 0x14)
 		return
 	}

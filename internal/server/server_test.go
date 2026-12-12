@@ -131,6 +131,7 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if result := post("/nav/auth", formType, form.Encode(), false); result.Code != 403 {
 			t.Fatalf("plain HTTP sign-in: %d", result.Code)
 		}
+		form.Set("loginid", "\x01"+email)
 		form.Set("password", "wrong")
 		if result := post("/nav/auth", formType, form.Encode(), true); result.Header().Get("X-I-5-Status") != "NG; reason=14" || result.Body.Len() != 0 {
 			t.Fatalf("wrong-password response: %d %v", result.Code, result.Header())
@@ -139,6 +140,10 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		ticket := post("/nav/auth", formType, form.Encode(), true)
 		if ticket.Code != 200 || ticket.Header().Get("X-I-5-Status") != "OK" {
 			t.Fatalf("native sign-in: %d %v", ticket.Code, ticket.Header())
+		}
+		form.Set("loginid", email[:1]+"\x01"+email[1:])
+		if result := post("/nav/auth", formType, form.Encode(), true); result.Header().Get("X-I-5-Status") != "NG; reason=14" || result.Body.Len() != 0 {
+			t.Fatalf("embedded control byte response: %d %v", result.Code, result.Header())
 		}
 		signer, err := compat.LoadNativeTicketSigner(path)
 		if err != nil {
