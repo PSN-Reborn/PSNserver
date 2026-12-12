@@ -88,6 +88,20 @@ func (s *NativeTicketSigner) Verify(raw []byte, now time.Time) (TicketIdentity, 
 	return id, nil
 }
 
+// VerifyProfileTicket accepts XMB 4.93's fixed-size self-profile buffer.
+// Bytes after the signed extension are not part of the ticket.
+func (s *NativeTicketSigner) VerifyProfileTicket(raw []byte, now time.Time) (TicketIdentity, error) {
+	const xmbProfileBufferSize = 635
+	if len(raw) == xmbProfileBufferSize && binary.BigEndian.Uint16(raw[ticketEnvelopeSize:]) == 0x3012 {
+		const headerEnd = ticketEnvelopeSize + 4
+		end := headerEnd + int(binary.BigEndian.Uint16(raw[ticketEnvelopeSize+2:]))
+		if end < len(raw) {
+			raw = raw[:end]
+		}
+	}
+	return s.Verify(raw, now)
+}
+
 func (s *NativeTicketSigner) bindingCredential(id TicketIdentity) []byte {
 	mac := hmac.New(sha256.New, s.key.Seed())
 	mac.Write([]byte("psn-reborn-native-binding-v1\x00" + id.AccountID))

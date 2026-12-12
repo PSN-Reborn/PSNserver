@@ -241,6 +241,19 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if result := readProfile(ticket.Body.Bytes()); result.Code != 200 || !strings.Contains(result.Body.String(), "<onlinename>Test User</onlinename>") {
 			t.Fatalf("native self profile: %d %s", result.Code, result.Body.String())
 		}
+		padded := make([]byte, 635)
+		copy(padded, ticket.Body.Bytes())
+		if result := readProfile(padded); result.Code != 200 {
+			t.Fatalf("zero-padded profile ticket rejected: %d", result.Code)
+		}
+		padded[len(padded)-1] = 1
+		if result := readProfile(padded); result.Code != 200 || !strings.Contains(result.Body.String(), "<onlinename>Test User</onlinename>") {
+			t.Fatalf("native self profile with trailing buffer bytes: %d %s", result.Code, result.Body.String())
+		}
+		padded[ticket.Body.Len()-1] ^= 1
+		if result := readProfile(padded); result.Code != 401 {
+			t.Fatalf("modified ticket in profile buffer accepted: %d", result.Code)
+		}
 		forged := bytes.Clone(ticket.Body.Bytes())
 		forged[len(forged)-1] ^= 1
 		if result := readProfile(forged); result.Code != 401 {

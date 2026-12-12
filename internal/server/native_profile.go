@@ -109,8 +109,12 @@ func readNativeTicket(w http.ResponseWriter, r *http.Request, signer *compat.Nat
 		http.Error(w, "invalid ticket", http.StatusUnauthorized)
 		return request, compat.TicketIdentity{}, false
 	}
-	id, err := verifyNativeXMBTicket(signer, raw)
-	if err != nil {
+	verify := signer.Verify
+	if r.URL.Path == "/basic_view/sec/get_self_profile" {
+		verify = signer.VerifyProfileTicket
+	}
+	id, err := verify(raw, time.Now())
+	if err != nil || !isNativeXMBService(id.Service) {
 		http.Error(w, "invalid ticket", http.StatusUnauthorized)
 		return request, compat.TicketIdentity{}, false
 	}
@@ -119,10 +123,14 @@ func readNativeTicket(w http.ResponseWriter, r *http.Request, signer *compat.Nat
 
 func verifyNativeXMBTicket(signer *compat.NativeTicketSigner, raw []byte) (compat.TicketIdentity, error) {
 	id, err := signer.Verify(raw, time.Now())
-	if err != nil || (id.Service != "IV0001-NPXS01001_00" && id.Service != "IV0001-NPXS01001-00") {
+	if err != nil || !isNativeXMBService(id.Service) {
 		return compat.TicketIdentity{}, compat.ErrInvalidTicket
 	}
 	return id, nil
+}
+
+func isNativeXMBService(service string) bool {
+	return service == "IV0001-NPXS01001_00" || service == "IV0001-NPXS01001-00"
 }
 
 func (s *server) nativeAcknowledge(w http.ResponseWriter, r *http.Request, signer *compat.NativeTicketSigner, element string) {

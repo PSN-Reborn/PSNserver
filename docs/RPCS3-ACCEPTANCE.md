@@ -302,7 +302,15 @@ presence, and messaging remain separate results.
   certificate and hostname verification. RPCS3 applied all 32 entries.
   At 17:04:27 UTC the client received a 490-byte NAV ticket and sent the
   self-profile POST over HTTPS. The gateway returned HTTP 401 and XMB
-  displayed `80710028`. Profile display remains unverified.
+  displayed `80710028`. At 17:17:06 UTC the client sent a 635-byte decoded
+  ticket field for the 490-byte NAV reply. The field retained the v4.0 header
+  and the Reborn `0x3012` extension tag. At 17:26:25 UTC diagnostic verification
+  of the first 490 bytes passed, including the service check. The final 145
+  bytes contained nonzero data, so the initial zero-padding check rejected the
+  request. The self-profile reader now uses the signed extension boundary in
+  this fixed-size buffer and verifies the entire ticket up to that boundary.
+  PostgreSQL tests cover both kinds of trailing bytes and modified signatures.
+  Live profile display remains unverified.
 - Mapping `auth.np.ac.playstation.net` to the gateway IP fails hostname
   validation (`SEC_E_WRONG_PRINCIPAL` with Windows trust). Changing DNS alone
   does not make the endpoint valid for that hostname.
