@@ -167,6 +167,11 @@ presence, and messaging remain separate results.
   creation at Confirm, isolation between cookie sessions, repeated Confirm,
   and authentication using the new account. XMB acceptance of the success
   response remains unverified.
+- At 14:30 UTC XMB displayed “The information you entered is not valid”
+  after `setCred.action`. Server diagnostics confirmed that only the
+  password length check failed. At 14:32 UTC the VPS restored the eight-byte
+  minimum advertised by the XMB form, with the web API minimum unchanged.
+  The PostgreSQL registration test passed using an eight-character password.
 - Mapping `auth.np.ac.playstation.net` to the gateway IP fails hostname
   validation (`SEC_E_WRONG_PRINCIPAL` with Windows trust). Changing DNS alone
   does not make the endpoint valid for that hostname.

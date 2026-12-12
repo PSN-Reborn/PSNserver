@@ -76,7 +76,7 @@ func TestNativeRegistrationCreatesAccountAtConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	email, onlineID, password := randomID+"@example.test", "T"+randomID[:8], "registration-test-password"
+	email, onlineID, password := randomID+"@example.test", "T"+randomID[:8], "T9est123"
 	credentials := url.Values{"account.loginName": {email}, "account.password": {password}, "account.securityQuestion": {"1"}, "account.securityAnswer": {"test"}}
 	for _, step := range []struct{ action, form string }{
 		{"acptEula", ""}, {"setCred", credentials.Encode()}, {"setOid", "account.psHandle=" + onlineID},

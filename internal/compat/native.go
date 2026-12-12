@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/mail"
 	"regexp"
@@ -86,6 +87,7 @@ func (wizard *registrationWizard) setCredentials(w http.ResponseWriter, r *http.
 	// on the wire, but the adult registration form requires all four.
 	for _, key := range [...]string{"account.loginName", "account.password", "account.securityQuestion", "account.securityAnswer"} {
 		if len(form[key]) != 1 {
+			slog.InfoContext(r.Context(), "XMB registration credential fields rejected", "field", key)
 			writeNativeReply(w, []byte{0, 0x46, 0, 0})
 			return
 		}
@@ -95,13 +97,13 @@ func (wizard *registrationWizard) setCredentials(w http.ResponseWriter, r *http.
 	question, questionErr := strconv.Atoi(form.Get("account.securityQuestion"))
 	answer := strings.TrimSpace(form.Get("account.securityAnswer"))
 	address, emailErr := mail.ParseAddress(email)
-	minPasswordLength := 8
-	if wizard != nil {
-		minPasswordLength = 12
-	}
-	if emailErr != nil || address.Address != email || len(email) > 254 ||
-		len(password) < minPasswordLength || len(password) > 128 ||
-		questionErr != nil || question < 1 || question > len(nativeSecurityQuestions) || answer == "" {
+	validEmail := emailErr == nil && address.Address == email && len(email) <= 254
+	// The stock XMB form advertises an eight-character minimum.
+	validPassword := len(password) >= 8 && len(password) <= 128
+	validQuestion := questionErr == nil && question >= 1 && question <= len(nativeSecurityQuestions) && answer != ""
+	if !validEmail || !validPassword || !validQuestion {
+		slog.InfoContext(r.Context(), "XMB registration credential validation failed", "email_valid", validEmail,
+			"password_length_valid", validPassword, "security_question_valid", validQuestion)
 		writeNativeReply(w, []byte{0, 0x46, 0, 0})
 		return
 	}

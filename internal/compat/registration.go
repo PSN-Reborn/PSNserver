@@ -3,6 +3,7 @@ package compat
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"sync"
@@ -143,6 +144,7 @@ func (wizard *registrationWizard) delete(w http.ResponseWriter, r *http.Request)
 func (wizard *registrationWizard) saveCredentials(w http.ResponseWriter, r *http.Request, email, password string) bool {
 	attempt := wizard.lockAttempt(w, r)
 	if attempt == nil {
+		slog.InfoContext(r.Context(), "XMB registration credentials have no active session")
 		return false
 	}
 	defer attempt.Unlock()
@@ -152,6 +154,7 @@ func (wizard *registrationWizard) saveCredentials(w http.ResponseWriter, r *http
 	}
 	hash, err := wizard.backend.HashPassword(password)
 	if err != nil {
+		slog.InfoContext(r.Context(), "XMB registration could not stage password hash")
 		writeRegistrationError(w)
 		return false
 	}
