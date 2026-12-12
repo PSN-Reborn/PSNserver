@@ -1,6 +1,7 @@
 package compat
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/xml"
 	"net/http"
@@ -101,6 +102,198 @@ func TestNativeCountryList(t *testing.T) {
 			limit = 24
 		}
 		t.Fatalf("unexpected country framing: %x", body[:limit])
+	}
+}
+
+func TestNativeStartRegistration(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterNative(mux, &NativeTicketSigner{}, func(context.Context, string, string) (TicketIdentity, error) {
+		t.Fatal("startReg must not authenticate an account")
+		return TicketIdentity{}, nil
+	})
+	for _, test := range []struct {
+		origin string
+		form   string
+		status int
+		result string
+	}{
+		{"https://example.test", "", http.StatusOK, "\x00\x00\x00\x00\x00\x5f\x00\x3c" + strings.Repeat("\x00", 60)},
+		{"https://example.test", "country=us&language=en&yob=1991&mob=4&dob=3", http.StatusOK, "\x00\x00\x00\x00\x00\x5f\x00\x3c" + strings.Repeat("\x00", 7) + "\x01" + strings.Repeat("\x00", 7) + "\x01" + strings.Repeat("\x00", 44)},
+		{"https://example.test", "country=us&language=en&birth.yob=1991&birth.mob=4&birth.dob=3", http.StatusOK, "\x00\x00\x00\x00\x00\x5f\x00\x3c" + strings.Repeat("\x00", 7) + "\x01" + strings.Repeat("\x00", 7) + "\x01" + strings.Repeat("\x00", 44)},
+		{"https://example.test", ".country=us&.language=en&.yob=1991&.mob=4&.dob=3", http.StatusOK, "\x00\x00\x00\x00\x00\x5f\x00\x3c" + strings.Repeat("\x00", 7) + "\x01" + strings.Repeat("\x00", 7) + "\x01" + strings.Repeat("\x00", 44)},
+		{"https://example.test", "country=us&language=en&yob=1991&mob=2&dob=30", http.StatusOK, "\x00\x00\x00\x00\x00\x5f\x00\x3c" + strings.Repeat("\x00", 7) + "\x01" + strings.Repeat("\x00", 52)},
+		{"https://example.test", "invalid=%", http.StatusOK, "\x00\x46\x00\x00"},
+		{"http://example.test", "", http.StatusForbidden, "HTTPS required\n"},
+	} {
+		request := httptest.NewRequest("POST", test.origin+"/native/reg/startReg.action", strings.NewReader(test.form))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != test.status || response.Body.String() != test.result {
+			t.Fatalf("startReg: status %d, body %x; want %d, %x", response.Code, response.Body.Bytes(), test.status, test.result)
+		}
+	}
+}
+
+func TestNativeRegistrationOptIn(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterNative(mux, &NativeTicketSigner{}, func(context.Context, string, string) (TicketIdentity, error) {
+		t.Fatal("setOptIn must not authenticate an account")
+		return TicketIdentity{}, nil
+	})
+	for _, test := range []struct{ form, reply string }{
+		{"scexOptinFlag=false&affiliatesOptinFlag=true", "\x00\x00\x00\x00"},
+		{"", "\x00\x00\x00\x00"},
+		{"scexOptinFlag=invalid", "\x00\x46\x00\x00"},
+	} {
+		request := httptest.NewRequest(http.MethodPost, "https://example.test/native/reg/setOptIn.action", strings.NewReader(test.form))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || response.Body.String() != test.reply {
+			t.Fatalf("status %d, body %q", response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestNativeRegistrationAddress(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterNative(mux, &NativeTicketSigner{}, func(context.Context, string, string) (TicketIdentity, error) {
+		t.Fatal("setResAddr must not authenticate an account")
+		return TicketIdentity{}, nil
+	})
+	for _, test := range []struct{ form, reply string }{
+		{"address.1=Test+Street&address.city=Test+City&address.province=CA&address.postalCode=90001", "\x00\x00\x00\x00"},
+		{"", "\x00\x46\x00\x00"},
+		{"address.1=%ZZ", "\x00\x46\x00\x00"},
+	} {
+		request := httptest.NewRequest(http.MethodPost, "https://example.test/native/reg/setResAddr.action", strings.NewReader(test.form))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || response.Body.String() != test.reply {
+			t.Fatalf("status %d, body %q", response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestNativeRegistrationProvinceList(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterNative(mux, &NativeTicketSigner{}, func(context.Context, string, string) (TicketIdentity, error) {
+		t.Fatal("getProv must not authenticate an account")
+		return TicketIdentity{}, nil
+	})
+	request := httptest.NewRequest(http.MethodPost, "https://example.test/native/reg/getProv.action", strings.NewReader("postalCode=00000"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	body := response.Body.String()
+	first := "\x00\x37\x00\x55AL" + strings.Repeat("\x00", 63) +
+		"\x00\x36\x00\x08Alabama\x00\x00\x01\x00\x04\x00\x3b\x00\x00"
+	if response.Code != http.StatusOK || len(body) < 12 || body[:4] != "\x00\x00\x00\x00" ||
+		body[8:12] != "\x00\x37\x00\x33" || !strings.HasPrefix(body[12:], first) {
+		t.Fatalf("invalid province response: status %d, length %d", response.Code, len(body))
+	}
+}
+
+func TestNativeRegistrationName(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterNative(mux, &NativeTicketSigner{}, func(context.Context, string, string) (TicketIdentity, error) {
+		t.Fatal("setName must not authenticate an account")
+		return TicketIdentity{}, nil
+	})
+	const fields = "account.firstName=Test&account.lastName=Player"
+	for _, test := range []struct {
+		form, reply string
+	}{
+		{fields, "\x00\x00\x00\x00"},
+		{fields + "&account.gender=m", "\x00\x00\x00\x00"},
+		{"account.firstName=Test", "\x00\x46\x00\x00"},
+	} {
+		request := httptest.NewRequest(http.MethodPost, "https://example.test/native/reg/setName.action", strings.NewReader(test.form))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || response.Body.String() != test.reply {
+			t.Fatalf("form %q: status %d, body %q", test.form, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestNativeRegistrationCredentials(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterNative(mux, &NativeTicketSigner{}, func(context.Context, string, string) (TicketIdentity, error) {
+		t.Fatal("setCred must not authenticate an account")
+		return TicketIdentity{}, nil
+	})
+	const endpoint = "://example.test/native/reg/setCred.action"
+	const form = "account.loginName=xmb%40example.test&account.password=TestPassword123&account.securityQuestion=1&account.securityAnswer=Example"
+	for _, test := range []struct {
+		name, scheme, form, reply string
+		status                    int
+	}{
+		{"valid", "https", form, "\x00\x00\x00\x00", http.StatusOK},
+		{"missing fields", "https", "account.loginName=xmb%40example.test", "\x00\x46\x00\x00", http.StatusOK},
+		{"duplicate question", "https", form + "&account.securityQuestion=2", "\x00\x46\x00\x00", http.StatusOK},
+		{"plaintext", "http", form, "HTTPS required\n", http.StatusForbidden},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, test.scheme+endpoint, strings.NewReader(test.form))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			if response.Code != test.status || response.Body.String() != test.reply {
+				t.Fatalf("status %d, body %q", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestNativeSecurityQuestions(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterNative(mux, &NativeTicketSigner{}, func(context.Context, string, string) (TicketIdentity, error) {
+		t.Fatal("getSecQ must not authenticate an account")
+		return TicketIdentity{}, nil
+	})
+	const path = "/native/reg/getSecQ.action"
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest("POST", "https://example.test"+path, nil))
+	const expected = "\x00\x00\x00\x00\x00\x01\x00\x91\x00\x61\x00\x03" +
+		"\x00\x61\x00\x2d\x00\x00\x00\x01\x00\x60\x00\x25What was the name of your first pet?\x00" +
+		"\x00\x61\x00\x30\x00\x00\x00\x02\x00\x60\x00\x28What was the name of your first school?\x00" +
+		"\x00\x61\x00\x24\x00\x00\x00\x03\x00\x60\x00\x1cIn what city were you born?\x00"
+	if response.Code != http.StatusOK || response.Body.String() != expected {
+		t.Fatalf("getSecQ: status %d, body %x", response.Code, response.Body.Bytes())
+	}
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest("POST", "http://example.test"+path, nil))
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("getSecQ over HTTP: status %d", response.Code)
+	}
+}
+
+func TestXMBRegistrationNotice(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterXMBResources(mux)
+	const base = "https://example.test/ps3-eula/psn/"
+	for _, test := range []struct {
+		file string
+		text string
+	}{
+		{"us_tosua_en.html", "independent compatibility service"},
+		{"us_privacy_en.html", "PSN Reborn Test Data Notice"},
+		{"gb_tosua_privacy_en.html", "PSN Reborn Test Data Notice"},
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest("GET", base+test.file, nil))
+		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "text/html; charset=utf-8" || !strings.Contains(response.Body.String(), test.text) {
+			t.Fatalf("get %s: status %d, body %q", test.file, response.Code, response.Body.String())
+		}
+	}
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest("GET", base+"unknown.html", nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("unknown registration notice: status %d", response.Code)
 	}
 }
 

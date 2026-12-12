@@ -82,7 +82,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 				return nil, err
 			}
 		}
-		compat.RegisterNative(mux, signer, s.nativeAuthenticate)
+		compat.RegisterNative(mux, signer, s.nativeAuthenticate, s.nativeRegistration())
 		mux.HandleFunc("POST /basic_view/sec/get_self_profile", func(w http.ResponseWriter, r *http.Request) {
 			s.nativeSelfProfile(w, r, signer)
 		})
@@ -172,8 +172,7 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	request.Email = strings.ToLower(strings.TrimSpace(request.Email))
 	request.DisplayName = strings.TrimSpace(request.DisplayName)
 	address, emailErr := mail.ParseAddress(request.Email)
-	reserved := strings.Contains("|admin|administrator|system|support|moderator|sony|playstation|psn|", "|"+strings.ToLower(request.OnlineID)+"|")
-	if !onlineIDPattern.MatchString(request.OnlineID) || reserved || len(request.Password) < 12 || len(request.Password) > 128 || emailErr != nil || address.Address != request.Email || len(request.Email) > 254 || request.DisplayName == "" || len(request.DisplayName) > 64 {
+	if !registrationOnlineIDValid(request.OnlineID) || len(request.Password) < 12 || len(request.Password) > 128 || emailErr != nil || address.Address != request.Email || len(request.Email) > 254 || request.DisplayName == "" || len(request.DisplayName) > 64 {
 		writeError(w, http.StatusBadRequest, "invalid registration fields")
 		return
 	}
@@ -191,27 +190,12 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not create account")
 		return
 	}
-	tx, err := s.db.Begin(r.Context())
-	if err != nil {
-		writeError(w, 500, "could not create account")
-		return
-	}
-	defer tx.Rollback(context.Background())
-	_, err = tx.Exec(r.Context(), `INSERT INTO users(id, online_id, online_id_normalized, email, email_normalized, password_hash, display_name) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, request.OnlineID, strings.ToLower(request.OnlineID), request.Email, request.Email, hash, request.DisplayName)
-	if err != nil {
+	if err := s.createAccount(r.Context(), id, request, hash); err != nil {
 		if database.IsUniqueViolation(err) {
 			writeError(w, http.StatusConflict, "email or online ID already exists")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "could not create account")
-		return
-	}
-	if _, err := tx.Exec(r.Context(), `INSERT INTO profiles(user_id) VALUES($1)`, id); err != nil {
-		writeError(w, 500, "could not create account")
-		return
-	}
-	if err := tx.Commit(r.Context()); err != nil {
-		writeError(w, 500, "could not create account")
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"id": id, "online_id": request.OnlineID, "display_name": request.DisplayName})

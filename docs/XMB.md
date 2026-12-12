@@ -2,6 +2,14 @@
 
 The gateway targets PS3 XMB clients configured to connect to PSN Reborn. Its account and social data must come from the existing PSN Reborn backend. It does not authenticate Sony accounts or forward credentials to Sony.
 
+Before publishing an XMB build or rotating the gateway certificate, check the **public HTTPS origin** against the CA directory from a locally installed 4.93 firmware:
+
+```powershell
+.\psnctl.exe check-xmb-tls https://psn.lcereborn.xyz 'C:\path\to\RPCS3\dev_flash\data\cert'
+```
+
+The command exits nonzero on failure and uses only the supplied firmware roots, including the PEM bundle in `CA_LIST.cer`. If a reverse proxy terminates TLS, configure the full certificate chain on that proxy. A passing preflight checks hostname and chain over TLS 1.2; the XMB registration, sign-in, and profile checks in [RPCS3 acceptance](RPCS3-ACCEPTANCE.md) are still required. Do not include firmware or its CA directory in packages.
+
 | PS3 flow | Public evidence | PSN Reborn status |
 | --- | --- | --- |
 | Basic resource timer | [OpenPak account wire notes](https://github.com/openpak/np-account/blob/e654479d4613c113ca7cf36a79fc3f6f6582c28c/docs/protocol.md) | `GET`/`HEAD /np/resource/basic/ttl.xml` serves optionally signed XML. Console acceptance unverified. |

@@ -1,0 +1,118 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/binary"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/PSN-Reborn/PSNserver/internal/auth"
+	"github.com/PSN-Reborn/PSNserver/internal/compat"
+	"github.com/PSN-Reborn/PSNserver/internal/database"
+)
+
+func TestNativeRegistrationCreatesAccountAtConfirm(t *testing.T) {
+	ctx := context.Background()
+	pool, err := database.Open(ctx, os.Getenv("PSN_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := database.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "ticket.pem")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := compat.LoadNativeTicketSigner(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{db: pool, passwordSlots: make(chan struct{}, 2)}
+	mux := http.NewServeMux()
+	compat.RegisterNative(mux, signer, s.nativeAuthenticate, s.nativeRegistration())
+	post := func(action, form string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "https://example.test/native/reg/"+action+".action", strings.NewReader(form))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("%s: HTTP %d", action, w.Code)
+		}
+		return w
+	}
+	start := func() *http.Cookie {
+		t.Helper()
+		cookies := post("startReg", ".country=us&.yob=1991&.mob=4&.dob=3", nil).Result().Cookies()
+		if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly {
+			t.Fatal("missing secure registration cookie")
+		}
+		return cookies[0]
+	}
+	cookie, other := start(), start()
+	randomID, err := auth.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	email, onlineID, password := randomID+"@example.test", "T"+randomID[:8], "registration-test-password"
+	credentials := url.Values{"account.loginName": {email}, "account.password": {password}, "account.securityQuestion": {"1"}, "account.securityAnswer": {"test"}}
+	for _, step := range []struct{ action, form string }{
+		{"acptEula", ""}, {"setCred", credentials.Encode()}, {"setOid", "account.psHandle=" + onlineID},
+		{"setName", "account.firstName=Test&account.lastName=Player"}, {"setResAddr", "address.zipCode=90001"}, {"setOptIn", "scexOptinFlag=false"},
+	} {
+		if body := post(step.action, step.form, cookie).Body.Bytes(); !bytes.Equal(body, make([]byte, 4)) {
+			t.Fatalf("%s: %x", step.action, body)
+		}
+	}
+	if body := post("submitReg", "", other).Body.Bytes(); !bytes.Equal(body, []byte{0, 0x46, 0, 0}) {
+		t.Fatalf("unrelated session was accepted: %x", body)
+	}
+	var count int
+	countAccounts := func(want int) {
+		t.Helper()
+		err := pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE email_normalized=$1`, email).Scan(&count)
+		if err != nil || count != want {
+			t.Fatalf("account count = %d, want %d: %v", count, want, err)
+		}
+	}
+	countAccounts(0)
+	body := post("submitReg", "", cookie).Body.Bytes()
+	if len(body) < 64 || binary.BigEndian.Uint16(body[4:6]) != 0x70 {
+		t.Fatalf("invalid registration reply: %x", body)
+	}
+	if retry := post("submitReg", "transactionId=0", cookie).Body.Bytes(); !bytes.Equal(body, retry) {
+		t.Fatal("Confirm retry changed the reply")
+	}
+	countAccounts(1)
+	identity, err := s.nativeAuthenticate(ctx, email, password)
+	if err != nil || identity.OnlineID != onlineID {
+		t.Fatalf("created account cannot authenticate: %v", err)
+	}
+	var displayName string
+	err = pool.QueryRow(ctx, `SELECT display_name FROM users JOIN profiles ON profiles.user_id=users.id WHERE users.id=$1`, identity.AccountID).Scan(&displayName)
+	if err != nil || displayName != "Test Player" {
+		t.Fatalf("profile was not created with the account: %v", err)
+	}
+}

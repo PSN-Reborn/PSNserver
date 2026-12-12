@@ -27,6 +27,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Check XMB TLS and native protocol regressions
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: go test ./cmd/psnctl ./internal/compat
       - name: Build portable package
         shell: bash
         env:
@@ -141,6 +144,14 @@ jobs:
           path: dist
           pattern: release-*
           merge-multiple: true
+      - name: Check deployed XMB registration entry point
+        run: |
+          set -euo pipefail
+          body=$(mktemp)
+          status=$(curl --silent --show-error --max-time 15 --output "$body" --write-out '%{http_code}' \
+            --data 'country=us&language=en&.yob=1991&.mob=4&.dob=3' https://psn.lcereborn.xyz/native/reg/startReg.action)
+          test "$status" = 200
+          { printf '\0\0\0\0\0\x5f\0\x3c'; head -c 7 /dev/zero; printf '\x01'; head -c 7 /dev/zero; printf '\x01'; head -c 44 /dev/zero; } | cmp - "$body"
       - name: Checksums
         working-directory: dist
         run: |

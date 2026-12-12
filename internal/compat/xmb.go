@@ -57,6 +57,36 @@ func RegisterXMBResourcesWithKey(mux *http.ServeMux, basicKey []byte) {
 	mux.HandleFunc("GET /nsx/view/c/{category}/{file}", serveNSX)
 	mux.HandleFunc("GET /nsx/view/{key}/c/{category}/{file}", serveNSX)
 	mux.HandleFunc("GET /nsx/sec/{key}/c/{category}/{file}", serveNSX)
+	mux.HandleFunc("GET /ps3-eula/psn/{file}", serveRegistrationNotice)
+}
+
+func serveRegistrationNotice(w http.ResponseWriter, r *http.Request) {
+	if r.TLS == nil {
+		http.Error(w, "HTTPS required", http.StatusForbidden)
+		return
+	}
+	const terms = `<h2>PSN Reborn Test Service</h2><p>PSN Reborn is an independent compatibility service. It is not affiliated with Sony Interactive Entertainment or the official PlayStation Network.</p><p>This registration flow is for testing. Use a test account and a unique password. Do not enter Sony account credentials, payment details, or real personal details in this wizard.</p>`
+	const privacy = `<h2>PSN Reborn Test Data Notice</h2><p>The test service processes registration and sign-in requests and stores account data needed to operate test accounts. Server logs can include IP addresses and request paths.</p><p>Use non-personal test values and an email address you control. Do not reuse passwords or answers from other accounts.</p>`
+	file := r.PathValue("file")
+	var content string
+	switch file {
+	case "us_tosua_en.html", "gb_tosua_en.html":
+		content = terms
+	case "us_privacy_en.html", "gb_privacy_en.html":
+		content = privacy
+	case "us_tosua_privacy_en.html", "gb_tosua_privacy_en.html":
+		content = terms + privacy
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	body := `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8" /><title>PSN Reborn Test Service</title></head><body><div id="container"><div id="main">` + content + `</div></div></body></html>`
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, body)
+	}
 }
 
 func RegisterDiscoveryResources(mux *http.ServeMux, trophyKey, matchingKey []byte) {
