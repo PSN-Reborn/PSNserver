@@ -102,6 +102,10 @@ func TestNativeRegistrationCreatesAccountAtConfirm(t *testing.T) {
 	if len(body) < 64 || binary.BigEndian.Uint16(body[4:6]) != 0x70 {
 		t.Fatalf("invalid registration reply: %x", body)
 	}
+	// RegCam requires the service details list header after tag 0x6e, even with zero entries.
+	if !bytes.HasSuffix(body, []byte{0, 0x6e, 0, 0, 0, 1, 0, 4, 0, 0x6d, 0, 0}) {
+		t.Fatal("missing empty service details list in registration reply")
+	}
 	if retry := post("submitReg", "transactionId=0", cookie).Body.Bytes(); !bytes.Equal(body, retry) {
 		t.Fatal("Confirm retry changed the reply")
 	}

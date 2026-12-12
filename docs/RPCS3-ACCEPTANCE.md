@@ -172,6 +172,12 @@ presence, and messaging remain separate results.
   password length check failed. At 14:32 UTC the VPS restored the eight-byte
   minimum advertised by the XMB form, with the web API minimum unchanged.
   The PostgreSQL registration test passed using an eight-character password.
+- On the next XMB run, `setCred.action`, `setOid.action`, `setName.action`,
+  `setResAddr.action`, and `setOptIn.action` succeeded. Confirm at 14:36:14 UTC
+  and its retry at 14:36:33 UTC returned a 132-byte success payload, but
+  XMB displayed `80023087`. RegCam's service decoder (`0xdc5a8`) searches
+  for the `0x006d` list after `0x006e`; the server now emits that list
+  with zero entries. Acceptance of the updated payload on XMB is pending.
 - Mapping `auth.np.ac.playstation.net` to the gateway IP fails hostname
   validation (`SEC_E_WRONG_PRINCIPAL` with Windows trust). Changing DNS alone
   does not make the endpoint valid for that hostname.

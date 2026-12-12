@@ -253,6 +253,8 @@ func registrationSubmitReply(signer *NativeTicketSigner, id TicketIdentity) []by
 	value = appendNativeElement(value, 0x6a, nil)
 	value = appendNativeElement(value, 0x5d, signer.bindingCredential(id))
 	service := appendNativeElement(make([]byte, 24), 0x6e, nil)
+	// RegCam 4.93 (0xdc5a8) requires the details list header even when empty.
+	service = appendNativeList(service, 0x6d, 0, nil)
 	value = appendNativeList(value, 0x6f, 1, appendNativeElement(nil, 0x6f, service))
 	return appendNativeElement(make([]byte, 4), 0x70, value)
 }
