@@ -178,6 +178,9 @@ presence, and messaging remain separate results.
   XMB displayed `80023087`. RegCam's service decoder (`0xdc5a8`) searches
   for the `0x006d` list after `0x006e`; the server now emits that list
   with zero entries. Acceptance of the updated payload on XMB is pending.
+  The VPS database recorded one account and one profile in that Confirm
+  window. The corrected server passed the PostgreSQL registration test and
+  was deployed at 14:40 UTC. TLS 1.2 was verified again with the firmware CAs.
 - Mapping `auth.np.ac.playstation.net` to the gateway IP fails hostname
   validation (`SEC_E_WRONG_PRINCIPAL` with Windows trust). Changing DNS alone
   does not make the endpoint valid for that hostname.
