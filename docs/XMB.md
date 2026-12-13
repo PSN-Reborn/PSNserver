@@ -170,6 +170,17 @@ does not provide this native XMB path.
   `/avatar_m/WWS_A/A2117_m.png`. Migration `015` stores the verified stock
   selection with the rest of the profile. Self and public profile responses
   use the CDN HTTPS URL for the saved selection.
+  The [Sony Account Management guide](https://manuals.playstation.net/document/en/ps3/current/accountinfo/accountinfo.html)
+  lists Address as an editable Account Information item. In RegCam 4.93,
+  the worker at `0x6F8C8` calls `0xCC22C` to decode residential address
+  fields. The decoder at `0xDB818` searches for TLVs `0x4F`, `0x50`, `0x51`,
+  `0x52`, `0x36`, `0x54`, then the worker copies those strings at
+  `0x6FA40–0x6FB98`. The form serializer at `0xE2F74` uses the `address.`
+  prefix with street lines `1`–`3`, `city`, `province`, and `postalCode`.
+  Reborn stores CAM address updates in private, account-scoped columns
+  (migration `017`) and uses the existing US province catalog for CAM.
+  PostgreSQL integration verifies write and readback in a new CAM session;
+  live XMB has reached the password prompt, with form readback still pending.
   RegCam notification operations use `getOptIn.action` (`0x2E`) and
   `setOptIn.action` (`0x2F`), with `scexOptinFlag` and `affiliatesOptinFlag`
   in the setter. `0xDF6EC` serializes the two optional flags as `true` or

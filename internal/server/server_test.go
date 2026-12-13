@@ -208,6 +208,9 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			"address.1": {"123 Test St"}, "address.2": {"Unit 5"},
 			"address.city": {"Test City"}, "address.province": {"CA"}, "address.postalCode": {"90001"},
 		}
+		if got := camAction("getProv", nil, true); got.Code != 200 || !bytes.Contains(got.Body.Bytes(), []byte("California\x00")) {
+			t.Fatalf("CAM province catalog: %d, %d bytes", got.Code, got.Body.Len())
+		}
 		const emptyAddress = "\x00\x00\x00\x00\x00\x4f\x00\x00\x00\x50\x00\x00\x00\x51\x00\x00\x00\x52\x00\x00\x00\x36\x00\x00\x00\x54\x00\x00"
 		const savedAddress = "\x00\x00\x00\x00\x00\x4f\x00\x0c123 Test St\x00\x00\x50\x00\x07Unit 5\x00\x00\x51\x00\x00" +
 			"\x00\x52\x00\x0aTest City\x00\x00\x36\x00\x03CA\x00\x00\x54\x00\x0690001\x00"
@@ -231,6 +234,24 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if got := camAction("verifyAccountPass", url.Values{"password": {account["password"]}}, true); got.Code != 200 || !bytes.Equal(got.Body.Bytes(), []byte{0, 0x14, 0, 0}) {
 			t.Fatalf("closed CAM session reused: %d %x", got.Code, got.Body.Bytes())
 		}
+		if got := camAction("getResAddr", nil, true); got.Code != 200 || got.Body.String() != "\x00\x14\x00\x00" {
+			t.Fatalf("address read with closed CAM session: %d %x", got.Code, got.Body.Bytes())
+		}
+		reopen := httptest.NewRequest("POST", "https://example.test/native/cam/authenticate.action",
+			strings.NewReader(url.Values{"username": {email}, "password": {account["password"]}}.Encode()))
+		reopen.Header.Set("Content-Type", formType)
+		// Use another client address so this extra sign-in does not consume the NAV test's rate-limit budget.
+		reopen.RemoteAddr = "192.0.2.2:1234"
+		cam = httptest.NewRecorder()
+		native.ServeHTTP(cam, reopen)
+		cookies = cam.Result().Cookies()
+		if cam.Code != 200 || len(cookies) != 1 {
+			t.Fatalf("CAM reauthentication: %d, %d cookies", cam.Code, len(cookies))
+		}
+		if got := camAction("getResAddr", nil, true); got.Code != 200 || got.Body.String() != savedAddress {
+			t.Fatalf("CAM address readback after reauthentication: %d %x", got.Code, got.Body.Bytes())
+		}
+		camAction("delSess", nil, true)
 		form := url.Values{"type": {"0"}, "serviceid": {"IV0001-NPXS01001_00"}, "consoleid": {strings.Repeat("0", 64)}, "loginid": {email}, "password": {account["password"]}}
 		if result := post("/nav/auth", formType, form.Encode(), false); result.Code != 403 {
 			t.Fatalf("plain HTTP sign-in: %d", result.Code)
