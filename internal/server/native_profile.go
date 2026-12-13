@@ -65,6 +65,7 @@ type nativeXMLRequest struct {
 	Language1 *string           `xml:"language1"`
 	Language2 *string           `xml:"language2"`
 	Language3 *string           `xml:"language3"`
+	CardColor *string           `xml:"ucbgp"`
 	Avatar    struct {
 		ID *string `xml:"id,attr"`
 	} `xml:"avatar"`
@@ -82,6 +83,7 @@ type nativeProfile struct {
 	About     string   `xml:"aboutme"`
 	Avatar    string   `xml:"avatarurl"`
 	AvatarID  *int32   `xml:"-"`
+	CardColor string   `xml:"ucbgp,omitempty"`
 	PTLP      string   `xml:"ptlp"`
 }
 
@@ -96,9 +98,10 @@ func (s *server) nativeSelfProfile(w http.ResponseWriter, r *http.Request, signe
 func (s *server) nativeSelfProfileResponse(w http.ResponseWriter, r *http.Request, id compat.TicketIdentity) {
 	profile := nativeProfile{Result: "00", JID: id.OnlineID + "@us.np.np.playstation.net", Country: "us", Language1: "1", PTLP: "0"}
 	err := s.db.QueryRow(r.Context(), `SELECT u.display_name, p.description, p.native_language1::text,
-		coalesce(p.native_language2::text, ''), coalesce(p.native_language3::text, ''), p.native_avatar_id FROM users u JOIN profiles p ON p.user_id=u.id
+		coalesce(p.native_language2::text, ''), coalesce(p.native_language3::text, ''), p.native_avatar_id,
+		coalesce(p.native_card_color, '') FROM users u JOIN profiles p ON p.user_id=u.id
 		WHERE u.id=$1 AND u.account_epoch=$2 AND u.status='active' AND u.online_id=$3`, id.AccountID, id.Epoch, id.OnlineID).
-		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID)
+		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID, &profile.CardColor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "invalid ticket", http.StatusUnauthorized)
 		return
@@ -124,9 +127,10 @@ func (s *server) nativePublicProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	profile := nativeProfile{Result: "00", JID: jid, Country: "us", Language1: "1", PTLP: "0"}
 	err := s.db.QueryRow(r.Context(), `SELECT u.display_name, p.description, p.native_language1::text,
-		coalesce(p.native_language2::text, ''), coalesce(p.native_language3::text, ''), p.native_avatar_id FROM users u JOIN profiles p ON p.user_id=u.id
+		coalesce(p.native_language2::text, ''), coalesce(p.native_language3::text, ''), p.native_avatar_id,
+		coalesce(p.native_card_color, '') FROM users u JOIN profiles p ON p.user_id=u.id
 		WHERE u.online_id_normalized=$1 AND u.status='active' AND p.privacy='public'`, strings.ToLower(name)).
-		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID)
+		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID, &profile.CardColor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -189,6 +193,16 @@ func (s *server) nativeUpdateSelfProfile(w http.ResponseWriter, r *http.Request,
 		}
 		avatarID = &avatar
 	}
+	var cardColor *string
+	if request.CardColor != nil {
+		value, err := strconv.ParseUint(*request.CardColor, 16, 64)
+		if err != nil || len(*request.CardColor) != 16 {
+			http.Error(w, "invalid profile card color", http.StatusBadRequest)
+			return
+		}
+		color := fmt.Sprintf("%016x", value)
+		cardColor = &color
+	}
 	for index, language := range []*string{request.Language1, request.Language2, request.Language3} {
 		if language == nil || index > 0 && *language == "" {
 			continue
@@ -208,11 +222,12 @@ func (s *server) nativeUpdateSelfProfile(w http.ResponseWriter, r *http.Request,
 		native_language2=CASE WHEN $6::text IS NULL THEN p.native_language2 ELSE nullif($6,'')::smallint END,
 		native_language3=CASE WHEN $7::text IS NULL THEN p.native_language3 ELSE nullif($7,'')::smallint END,
 		native_avatar_id=coalesce($8,p.native_avatar_id),
+		native_card_color=coalesce($9,p.native_card_color),
 		updated_at=now() FROM account WHERE p.user_id=account.id
 		RETURNING account.display_name, p.description, p.native_language1::text,
-		coalesce(p.native_language2::text,''), coalesce(p.native_language3::text,''), p.native_avatar_id`,
-		id.AccountID, id.Epoch, id.OnlineID, request.About, request.Language1, request.Language2, request.Language3, avatarID).
-		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID)
+		coalesce(p.native_language2::text,''), coalesce(p.native_language3::text,''), p.native_avatar_id, coalesce(p.native_card_color,'')`,
+		id.AccountID, id.Epoch, id.OnlineID, request.About, request.Language1, request.Language2, request.Language3, avatarID, cardColor).
+		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID, &profile.CardColor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "invalid ticket", http.StatusUnauthorized)
 		return

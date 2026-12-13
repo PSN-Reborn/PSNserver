@@ -552,6 +552,13 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			if result := update(ticket.Body.Bytes(), fields); result.Code != http.StatusOK {
 				t.Fatalf("profile update: %d %s", result.Code, result.Body.String())
 			}
+			const cardColor = "<ucbgp>00000001ff7000ff</ucbgp>"
+			if result := update(ticket.Body.Bytes(), cardColor); result.Code != http.StatusOK {
+				t.Fatalf("card color update: %d %s", result.Code, result.Body.String())
+			}
+			if result := update(ticket.Body.Bytes(), `<ucbgp>invalid</ucbgp>`); result.Code != http.StatusBadRequest {
+				t.Fatalf("invalid card color: %d %s", result.Code, result.Body.String())
+			}
 			const avatar = `<avatar size="l" id="2117"/>`
 			if result := update(forged, avatar); result.Code != http.StatusUnauthorized {
 				t.Fatalf("modified avatar update ticket accepted: %d", result.Code)
@@ -570,14 +577,14 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			}
 			result := readProfile(ticket.Body.Bytes())
 			const avatarURL = "<avatarurl>https://static-resource.np.community.playstation.net/avatar_m/WWS_A/A2117_m.png</avatarurl>"
-			for _, field := range []string{"<aboutme>XMB test</aboutme>", "<language1>2</language1>", "<language2></language2>", avatarURL} {
+			for _, field := range []string{"<aboutme>XMB test</aboutme>", "<language1>2</language1>", "<language2></language2>", avatarURL, cardColor} {
 				if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), field) {
 					t.Fatalf("profile readback missing %s: %d %s", field, result.Code, result.Body.String())
 				}
 			}
 			public := post("/basic_view/func/get_profile", "text/xml", "<profile><jid>"+onlineID+"@us.np.np.playstation.net</jid></profile>", true)
-			if public.Code != http.StatusOK || !strings.Contains(public.Body.String(), avatarURL) {
-				t.Fatalf("public profile avatar: %d %s", public.Code, public.Body.String())
+			if public.Code != http.StatusOK || !strings.Contains(public.Body.String(), avatarURL) || !strings.Contains(public.Body.String(), cardColor) {
+				t.Fatalf("public profile avatar and card color: %d %s", public.Code, public.Body.String())
 			}
 			for _, avatar := range []struct{ id, image string }{{"1", "A0001_m.png"}, {"2000", "A2000_m.png"}} {
 				if result := update(ticket.Body.Bytes(), `<avatar size="l" id="`+avatar.id+`"/>`); result.Code != http.StatusOK {
