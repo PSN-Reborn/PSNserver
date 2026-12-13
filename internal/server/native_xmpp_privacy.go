@@ -24,12 +24,14 @@ type nativePrivacyQuery struct {
 }
 
 type nativePrivacyList struct {
-	Name  string `xml:"name,attr"`
-	Items []struct {
-		Type   string `xml:"type,attr"`
-		Value  string `xml:"value,attr"`
-		Action string `xml:"action,attr"`
-	} `xml:"item"`
+	Name  string              `xml:"name,attr"`
+	Items []nativePrivacyItem `xml:"item"`
+}
+
+type nativePrivacyItem struct {
+	Type   string `xml:"type,attr"`
+	Value  string `xml:"value,attr"`
+	Action string `xml:"action,attr"`
 }
 
 func (s *server) nativePrivacyIQ(conn net.Conn, stanza nativeXMPPStanza, id compat.TicketIdentity, namespace string, query *nativePrivacyQuery) bool {
@@ -45,7 +47,10 @@ func (s *server) nativePrivacyIQ(conn net.Conn, stanza nativeXMPPStanza, id comp
 	} else if stanza.Type == "set" {
 		switch {
 		case query.List != nil && query.Active == nil && query.Default == nil:
-			if s.setNativePrivacy(id, query.List) == nil {
+			err := s.setNativePrivacy(id, query.List)
+			s.logger.Info("native XMPP privacy update", "named", query.List.Name != "", "items", len(query.List.Items),
+				"has_remove", slices.ContainsFunc(query.List.Items, func(item nativePrivacyItem) bool { return item.Action == "remove" }), "applied", err == nil)
+			if err == nil {
 				return sendXMPP(conn, reply+`</iq>`)
 			}
 		case query.List == nil && (query.Active != nil || query.Default != nil):
