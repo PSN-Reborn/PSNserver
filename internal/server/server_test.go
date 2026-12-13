@@ -428,7 +428,13 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			}
 			privacy := func(kind, id, namespace, content string) string {
 				t.Helper()
-				return exchange(`<iq type="`+kind+`" id="`+id+`"><query xmlns="`+namespace+`">`+content+`</query></iq>`, `</iq>`)
+				result := exchange(`<iq type="`+kind+`" id="`+id+`"><query xmlns="`+namespace+`">`+content+`</query></iq>`, `</iq>`)
+				if kind == "set" && strings.Contains(result, `type="result"`) {
+					if push := exchange("", `</iq>`); !strings.Contains(push, `<iq type="set" id="privacy-`+id+`"><query xmlns="`+namespace+`"><list name="block"/></query></iq>`) {
+						t.Fatalf("privacy list push: %s", push)
+					}
+				}
+				return result
 			}
 			const list = `<list name="block"/>`
 			blockItem := func(action string) string {

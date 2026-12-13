@@ -258,6 +258,10 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 					_ = conn.Close()
 					return
 				}
+				if push, ok := event.Data.(nativePrivacyPush); ok && push.source != conn && bound.Load() && !sendXMPP(conn, push.stanza) {
+					_ = conn.Close()
+					return
+				}
 			case <-ticker.C:
 				if !s.nativeXMPPAccountActive(id) || !sendXMPP(conn, "\n") {
 					_ = conn.Close()

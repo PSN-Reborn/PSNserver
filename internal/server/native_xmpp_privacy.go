@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/PSN-Reborn/PSNserver/internal/compat"
+	"github.com/PSN-Reborn/PSNserver/internal/realtime"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -35,6 +36,11 @@ type nativePrivacyItem struct {
 	Order  string `xml:"order,attr"`
 }
 
+type nativePrivacyPush struct {
+	stanza string
+	source net.Conn
+}
+
 func (s *server) nativePrivacyIQ(conn net.Conn, stanza nativeXMPPStanza, id compat.TicketIdentity, namespace string, query *nativePrivacyQuery) bool {
 	// Typed privacy queries are decoded separately from the generic IQ children.
 	s.logger.Info("native XMPP privacy IQ", "type", stanza.Type, "namespace", namespace,
@@ -52,7 +58,11 @@ func (s *server) nativePrivacyIQ(conn net.Conn, stanza nativeXMPPStanza, id comp
 			s.logger.Info("native XMPP privacy update", "named", query.List.Name != "", "items", len(query.List.Items),
 				"has_remove", slices.ContainsFunc(query.List.Items, func(item nativePrivacyItem) bool { return item.Action == "remove" }), "applied", err == nil)
 			if err == nil {
-				return sendXMPP(conn, reply+`</iq>`)
+				// XEP-0016 §2.6: acknowledge the edit, then announce the list change.
+				push := `<iq type="set" id="privacy-` + xmppEscape(stanza.ID) + `"><query xmlns="` + namespace + `"><list name="` + xmppEscape(query.List.Name) + `"/></query></iq>`
+				ok := sendXMPP(conn, reply+`</iq>`+push)
+				s.nativeEvents.Publish(id.AccountID, realtime.Event{Type: "privacy.changed", Data: nativePrivacyPush{stanza: push, source: conn}})
+				return ok
 			}
 		case query.List == nil && (query.Active != nil || query.Default != nil):
 			// Reborn always enforces the account block list; selection cannot disable it.
