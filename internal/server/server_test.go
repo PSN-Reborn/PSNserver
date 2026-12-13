@@ -455,6 +455,9 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			if got := exchange(`<presence type="subscribe" to="`+address+`"/>`, `</presence>`); !strings.Contains(got, "not-allowed") {
 				t.Fatal(got)
 			}
+			if got := exchange(`<message type="normal" id="blocked-message" to="`+address+`"><body>Blocked message</body></message>`, `</message>`); !strings.Contains(got, "not-acceptable") {
+				t.Fatalf("message to blocked account: %s", got)
+			}
 			if got := privacy("set", "unblock", xmppSonyPrivacy, blockItem("remove")); !strings.Contains(got, `type="result"`) {
 				t.Fatal(got)
 			}
