@@ -34,6 +34,7 @@ type server struct {
 	dummyHash        string
 	hub              *realtime.Hub
 	nativeEvents     *realtime.Hub
+	nativeRooms      nativeRoomRegistry
 	shutdown         context.Context
 	socketSlots      chan struct{}
 	mail             mailer.SMTP

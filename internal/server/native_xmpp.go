@@ -105,15 +105,20 @@ func (s *server) startNativeXMPP(signer *compat.NativeTicketSigner) error {
 }
 
 type nativeXMPPStanza struct {
-	XMLName   xml.Name
-	ID        string `xml:"id,attr"`
-	Type      string `xml:"type,attr"`
-	Mechanism string `xml:"mechanism,attr"`
-	Text      string `xml:",chardata"`
-	To        string `xml:"to,attr"`
-	Subject   string `xml:"subject"`
-	Body      string `xml:"body"`
-	Bind      *struct {
+	XMLName    xml.Name
+	ID         string `xml:"id,attr"`
+	Type       string `xml:"type,attr"`
+	Mechanism  string `xml:"mechanism,attr"`
+	Text       string `xml:",chardata"`
+	To         string `xml:"to,attr"`
+	Subject    string `xml:"subject"`
+	Body       string `xml:"body"`
+	RoomInvite *struct {
+		Invite *struct {
+			To string `xml:"to,attr"`
+		} `xml:"http://jabber.org/protocol/muc#user invite"`
+	} `xml:"http://jabber.org/protocol/muc#user x"`
+	Bind *struct {
 		Resource string `xml:"resource"`
 	} `xml:"urn:ietf:params:xml:ns:xmpp-bind bind"`
 	Privacy     *nativePrivacyQuery `xml:"jabber:iq:privacy query"`
@@ -140,31 +145,6 @@ type xmlNode struct {
 type nativeRoomReservation struct {
 	requestID string
 	jid       string
-	occupant  string
-}
-
-func (room *nativeRoomReservation) presence(conn net.Conn, stanza nativeXMPPStanza, jid, onlineID string) bool {
-	if stanza.Type == "unavailable" && room.occupant != "" {
-		occupant := room.occupant
-		room.occupant = ""
-		return sendXMPP(conn, `<presence type="unavailable" from="`+xmppEscape(occupant)+`" to="`+xmppEscape(jid)+`"><x xmlns="`+xmppMUCUser+`"><item affiliation="owner" role="none"/><status code="110"/></x></presence>`)
-	}
-	if stanza.Type != "" || !stanza.has(xmppMUC, "x") || !stanza.has(xmppRoomJoin, "x") {
-		return true
-	}
-	_, nick, _ := strings.Cut(stanza.To, "/")
-	if nick == "" {
-		nick = onlineID
-	}
-	if len(nick) > 128 || strings.Contains(nick, "/") {
-		return sendXMPP(conn, `<presence type="error" from="`+xmppEscape(room.jid)+`" to="`+xmppEscape(jid)+`"><error type="modify"><jid-malformed xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></presence>`)
-	}
-	occupant := room.jid + "/" + nick
-	if !sendXMPP(conn, `<presence from="`+xmppEscape(occupant)+`" to="`+xmppEscape(jid)+`"><x xmlns="`+xmppMUCUser+`"><item affiliation="owner" role="moderator" jid="`+xmppEscape(jid)+`"/><status code="110"/></x></presence>`) {
-		return false
-	}
-	room.occupant = occupant
-	return true
 }
 
 func (stanza nativeXMPPStanza) has(namespace, name string) bool {
@@ -328,6 +308,8 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 	}()
 	var jid string
 	var pendingRoom nativeRoomReservation
+	peer := &nativeRoomPeer{conn: conn, identity: id}
+	defer s.nativeRooms.disconnect(peer)
 	for {
 		if jid == "" {
 			_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
@@ -365,6 +347,7 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 				return
 			}
 			if jid != "" && !bound.Load() {
+				s.nativeRooms.connect(peer, jid)
 				_ = conn.SetReadDeadline(time.Time{})
 				s.logger.Info("native XMPP resource bound")
 			}
@@ -383,6 +366,13 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 				}
 			}
 			s.logger.Info("native XMPP message", "type", stanza.Type, "has_body", stanza.Body != "", "has_subject", stanza.Subject != "", "has_recipient", stanza.To != "")
+			room, _, _ := strings.Cut(stanza.To, "/")
+			if jid != "" && strings.HasSuffix(room, "@"+xmppRoomDomain) {
+				if !s.nativeRoomMessage(peer, room, stanza) {
+					return
+				}
+				continue
+			}
 			if jid == "" || !s.nativeXMPPMessage(conn, stanza, id) {
 				return
 			}
@@ -392,11 +382,11 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 			}
 			if stanza.To != "" {
 				room, _, _ := strings.Cut(stanza.To, "/")
-				if pendingRoom.jid != "" && room == pendingRoom.jid {
+				if strings.HasSuffix(room, "@"+xmppRoomDomain) {
 					for _, child := range stanza.Children {
 						s.logger.Info("native XMPP room presence", "type", stanza.Type, "namespace", child.XMLName.Space, "element", child.XMLName.Local)
 					}
-					if !pendingRoom.presence(conn, stanza, jid, id.OnlineID) {
+					if !s.nativeRoomPresence(peer, room, stanza) {
 						return
 					}
 					continue
@@ -621,7 +611,11 @@ func (s *server) nativeXMPPIQ(conn net.Conn, stanza nativeXMPPStanza, id compat.
 			if _, err := rand.Read(roomID[:]); err != nil {
 				return false
 			}
-			*pendingRoom = nativeRoomReservation{requestID: stanza.ID, jid: fmt.Sprintf("%x@%s", roomID, xmppRoomDomain)}
+			address := fmt.Sprintf("%x@%s", roomID, xmppRoomDomain)
+			if !s.nativeRooms.reserve(conn, address) {
+				return sendXMPP(conn, `<iq type="error" id="`+xmppEscape(stanza.ID)+`"><error type="cancel"><conflict xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`)
+			}
+			*pendingRoom = nativeRoomReservation{requestID: stanza.ID, jid: address}
 		}
 		payload = `<query xmlns="` + xmppRoomCreate + `"><identity jid="` + pendingRoom.jid + `"/></query>`
 	case *jid != "" && stanza.Type == "get" && stanza.has("urn:xmpp:ping", "ping"):

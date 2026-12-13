@@ -361,6 +361,10 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			if got := exchange("", `</iq>`); !strings.Contains(got, `type="set"`) || !strings.Contains(got, `jid="`+address+`" subscription="both"`) {
 				t.Fatal(got)
 			}
+			t.Run("text chat room", func(t *testing.T) {
+				owner := compat.TicketIdentity{AccountID: registered["id"].(string), OnlineID: onlineID}
+				checkNativeRoomExchange(t, s, owner, friendIdentity)
+			})
 			exchange(`<presence/><iq type="get" id="online"><ping xmlns="urn:xmpp:ping"/></iq>`, `</iq>`)
 			friendPresence := s.hub.Connect(friendIdentity.AccountID)
 			defer s.hub.Disconnect(friendPresence)
