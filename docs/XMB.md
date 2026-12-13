@@ -480,9 +480,13 @@ Additional protocol and storage paths in 4.93:
   failure. No new chat IQ reached Reborn. VSH's URL builder at `0x2215C0`
   uses `/matching/` and `-matching.xml`; the XML parser at `0x219BD0`
   looks up `agent-fqdn`.
-  The exact Matching2 discovery URL is unverified. Receipt of the text
-  room-create IQ in the traced run shows that the Matching2 socket failure
-  did not prevent this XMPP request.
+   The URL builder at `0x2215C0`–`0x2216F8` combines the strings at
+   `0x683318`, `0x683360`, `0x683288`, `0x6833D8`, `0x6833B8`, and
+   `0x6833C8` with the region and the same formatted title ID twice:
+   `http://static-resource.<region>.community.playstation.net/np/resource/title/<title>/matching/<title>-matching.xml`.
+   The title ID and route actually used by **Start New Chat → Text Chat**
+   still need a live trace. Receipt of a room-create IQ in the earlier run
+   shows that its Matching2 socket failure did not prevent that XMPP request.
   In the traced **Start Text Chat** run, XMB displayed `8002242D`. At
   `0:01:00.038507`, VSH `0x1D718` called `recvfrom` on TCP socket 79 with
   `len=1, flags=0x40` (`SYS_NET_MSG_WAITALL`); RPCS3 reported
