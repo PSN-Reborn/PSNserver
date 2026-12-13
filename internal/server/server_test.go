@@ -495,6 +495,9 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			if result := update(ticket.Body.Bytes(), avatar); result.Code != http.StatusOK {
 				t.Fatalf("avatar update: %d %s", result.Code, result.Body.String())
 			}
+			if result := update(ticket.Body.Bytes(), `<avatar size="l" id="41"/>`); result.Code != http.StatusBadRequest {
+				t.Fatalf("missing stock avatar: %d %s", result.Code, result.Body.String())
+			}
 			if result := update(ticket.Body.Bytes(), `<language2/>`); result.Code != http.StatusOK {
 				t.Fatalf("clear optional language: %d %s", result.Code, result.Body.String())
 			}
@@ -508,6 +511,14 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			public := post("/basic_view/func/get_profile", "text/xml", "<profile><jid>"+onlineID+"@us.np.np.playstation.net</jid></profile>", true)
 			if public.Code != http.StatusOK || !strings.Contains(public.Body.String(), avatarURL) {
 				t.Fatalf("public profile avatar: %d %s", public.Code, public.Body.String())
+			}
+			for _, avatar := range []struct{ id, image string }{{"1", "A0001_m.png"}, {"2000", "A2000_m.png"}} {
+				if result := update(ticket.Body.Bytes(), `<avatar size="l" id="`+avatar.id+`"/>`); result.Code != http.StatusOK {
+					t.Fatalf("stock avatar %s: %d %s", avatar.id, result.Code, result.Body.String())
+				}
+				if result := readProfile(ticket.Body.Bytes()); result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "/WWS_A/"+avatar.image) {
+					t.Fatalf("stock avatar %s readback: %d %s", avatar.id, result.Code, result.Body.String())
+				}
 			}
 		})
 		const nativeGame = "NPWR98765_00"

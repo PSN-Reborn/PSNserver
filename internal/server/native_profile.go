@@ -24,8 +24,13 @@ var nativeProfileDomain = regexp.MustCompile(`^[a-z]{2}\.np\.(np|community)\.pla
 
 const nativeDefaultAvatarPath = "/np/resource/basic/ps3-avatar.png"
 
-var nativeStockAvatars = map[int32]string{
-	2117: "https://static-resource.np.community.playstation.net/avatar_m/WWS_A/A2117_m.png",
+func nativeStockAvatarURL(id int32) string {
+	// These stock IDs were verified against the Sony CDN. Gaps between
+	// catalog ranges do not resolve to stock images.
+	if id >= 1 && id <= 40 || id >= 2000 && id <= 2013 || id >= 2114 && id <= 2119 {
+		return fmt.Sprintf("https://static-resource.np.community.playstation.net/avatar_m/WWS_A/A%04d_m.png", id)
+	}
+	return ""
 }
 
 func loadNativeDefaultAvatar(path string) (http.HandlerFunc, error) {
@@ -178,7 +183,7 @@ func (s *server) nativeUpdateSelfProfile(w http.ResponseWriter, r *http.Request,
 	if request.Avatar.ID != nil {
 		value, err := strconv.ParseInt(*request.Avatar.ID, 10, 32)
 		avatar := int32(value)
-		if err != nil || nativeStockAvatars[avatar] == "" {
+		if err != nil || nativeStockAvatarURL(avatar) == "" {
 			http.Error(w, "unknown stock avatar", http.StatusBadRequest)
 			return
 		}
@@ -298,7 +303,7 @@ func (s *server) writeNativeProfile(w http.ResponseWriter, profile nativeProfile
 		profile.Avatar = "https://" + s.cfg.NativeProfileHost + nativeDefaultAvatarPath
 	}
 	if profile.AvatarID != nil {
-		if url := nativeStockAvatars[*profile.AvatarID]; url != "" {
+		if url := nativeStockAvatarURL(*profile.AvatarID); url != "" {
 			profile.Avatar = url
 		}
 	}
