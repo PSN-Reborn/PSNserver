@@ -32,6 +32,7 @@ type nativePrivacyItem struct {
 	Type   string `xml:"type,attr"`
 	Value  string `xml:"value,attr"`
 	Action string `xml:"action,attr"`
+	Order  string `xml:"order,attr"`
 }
 
 func (s *server) nativePrivacyIQ(conn net.Conn, stanza nativeXMPPStanza, id compat.TicketIdentity, namespace string, query *nativePrivacyQuery) bool {
@@ -98,6 +99,20 @@ func (s *server) setNativePrivacy(id compat.TicketIdentity, list *nativePrivacyL
 	defer tx.Rollback(ctx)
 	type change struct{ action, target string }
 	changes := make([]change, 0, len(list.Items))
+	// VSH 4.93 serializes an empty block list as this single catch-all item.
+	if len(list.Items) == 1 && list.Items[0] == (nativePrivacyItem{Action: "allow", Order: "0"}) {
+		rows, err := tx.Query(ctx, `SELECT blocked_id FROM blocked_users WHERE blocker_id=$1`, id.AccountID)
+		if err != nil {
+			return err
+		}
+		targets, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for _, target := range targets {
+			changes = append(changes, change{"remove", target})
+		}
+	}
 	for _, item := range list.Items {
 		if item.Type == "" && item.Action == "allow" && item.Value == "" {
 			continue

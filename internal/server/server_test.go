@@ -455,6 +455,16 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			if got := privacy("get", "list", xmppSonyPrivacy, list); !strings.Contains(got, `<list name="block"></list>`) {
 				t.Fatal(got)
 			}
+			if got := privacy("set", "block-again", xmppPrivacy, blockItem("deny")); !strings.Contains(got, `type="result"`) {
+				t.Fatal(got)
+			}
+			const emptyVSHList = `<list name="block"><item action="allow" order="0"/></list>`
+			if got := privacy("set", "unblock-last", xmppPrivacy, emptyVSHList); !strings.Contains(got, `type="result"`) {
+				t.Fatal(got)
+			}
+			if got := privacy("get", "list-after-unblock-last", xmppPrivacy, list); !strings.Contains(got, `<list name="block"></list>`) {
+				t.Fatal(got)
+			}
 			if err := s.mutateNativeFriend(friendIdentity, ownerAddress, "subscribe"); err != nil {
 				t.Fatal(err)
 			}
