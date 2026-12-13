@@ -33,6 +33,9 @@ type nativePrivacyList struct {
 }
 
 func (s *server) nativePrivacyIQ(conn net.Conn, stanza nativeXMPPStanza, id compat.TicketIdentity, namespace string, query *nativePrivacyQuery) bool {
+	// Typed privacy queries are decoded separately from the generic IQ children.
+	s.logger.Info("native XMPP privacy IQ", "type", stanza.Type, "namespace", namespace,
+		"has_list", query.List != nil, "has_active", query.Active != nil, "has_default", query.Default != nil)
 	reply := `<iq type="result" id="` + xmppEscape(stanza.ID) + `">`
 	if stanza.Type == "get" {
 		payload, err := s.nativePrivacyList(id, namespace, query.List)
