@@ -16,6 +16,15 @@ func (s *server) notify(userID, eventType, resourceID string) {
 	s.hub.Publish(userID, realtime.Event{Version: 1, Type: eventType, Data: struct {
 		ID string `json:"id"`
 	}{ID: resourceID}})
+	if eventType == "message.received" {
+		s.nativeEvents.Publish(userID, realtime.Event{Type: eventType})
+	}
+}
+
+func (s *server) nativeSocialChanged(first, second string) {
+	event := realtime.Event{Type: "social.changed"}
+	s.nativeEvents.Publish(first, event)
+	s.nativeEvents.Publish(second, event)
 }
 
 func (s *server) realtime(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +54,11 @@ func (s *server) realtime(w http.ResponseWriter, r *http.Request) {
 		connection.Close(websocket.StatusTryAgainLater, "too many connections")
 		return
 	}
-	defer s.hub.Disconnect(client)
+	defer func() {
+		s.hub.Disconnect(client)
+		s.nativePresenceChanged(userID, true)
+	}()
+	s.nativePresenceChanged(userID, false)
 	ctx := connection.CloseRead(s.shutdown)
 	if !writeRealtime(ctx, connection, realtime.Event{Version: 1, Type: "ready"}) {
 		return

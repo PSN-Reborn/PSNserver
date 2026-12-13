@@ -28,7 +28,7 @@ var ErrNativeRegistrationConflict = errors.New("email or online ID already exist
 type NativeRegistration struct {
 	HashPassword      func(string) (string, error)
 	OnlineIDAvailable func(context.Context, string) (bool, error)
-	CreateAccount     func(ctx context.Context, id, email, onlineID, displayName, hash string) error
+	CreateAccount     func(ctx context.Context, id, email, onlineID, hash string, name NativeName) error
 }
 
 type registrationWizard struct {
@@ -40,12 +40,13 @@ type registrationWizard struct {
 
 type registrationAttempt struct {
 	sync.Mutex
-	expires                                time.Time
-	timer                                  *time.Timer
-	id, email, hash, onlineID, displayName string
-	submitted                              bool
-	committed                              bool
-	steps                                  registrationStep
+	expires                   time.Time
+	timer                     *time.Timer
+	id, email, hash, onlineID string
+	name                      NativeName
+	submitted                 bool
+	committed                 bool
+	steps                     registrationStep
 }
 
 func (wizard *registrationWizard) completeStep(w http.ResponseWriter, r *http.Request, step registrationStep) bool {
@@ -221,7 +222,7 @@ func (wizard *registrationWizard) submit(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer attempt.Unlock()
-	if attempt.email == "" || attempt.onlineID == "" || attempt.displayName == "" ||
+	if attempt.email == "" || attempt.onlineID == "" || attempt.name.First == "" || attempt.name.Last == "" ||
 		attempt.steps != registrationNotice|registrationAddress|registrationOptIn {
 		writeRegistrationError(w)
 		return
@@ -229,7 +230,7 @@ func (wizard *registrationWizard) submit(w http.ResponseWriter, r *http.Request)
 	if !attempt.committed {
 		// Freeze inputs for retries even if PostgreSQL cannot report whether COMMIT succeeded.
 		attempt.submitted = true
-		err := wizard.backend.CreateAccount(r.Context(), attempt.id, attempt.email, attempt.onlineID, attempt.displayName, attempt.hash)
+		err := wizard.backend.CreateAccount(r.Context(), attempt.id, attempt.email, attempt.onlineID, attempt.hash, attempt.name)
 		if errors.Is(err, ErrNativeRegistrationConflict) {
 			attempt.submitted = false
 			writeNativeReply(w, []byte{0, 1, 0, 0})

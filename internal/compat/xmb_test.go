@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/xml"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -86,6 +87,46 @@ func TestXMBResources(t *testing.T) {
 	}
 }
 
+func TestWhatsNewTilesAcrossLocales(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterXMBResources(mux)
+	for _, region := range []string{"US", "GB", "BG"} {
+		path := "/nsx/sec/Xz78TMQ1Uf31VCYr/c/NSXWSV/NSXWSV-PN.P3." + region + "-WHATSNEW00000001.xml"
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		var feed nsxDocument
+		if err := xml.Unmarshal(response.Body.Bytes(), &feed); response.Code != http.StatusOK || err != nil {
+			t.Fatalf("region %s: status %d, XML error %v", region, response.Code, err)
+		}
+		if len(feed.Space.Materials) != 2 || feed.Space.Materials[0].Name != "Minecraft: PlayStation 3 Edition" ||
+			feed.Space.Materials[1].Name != "Grand Theft Auto V" {
+			t.Fatalf("region %s: unexpected tiles: %+v", region, feed.Space.Materials)
+		}
+		for _, tile := range feed.Space.Materials {
+			if tile.Country.Code != "all" || tile.Language != "all" {
+				t.Fatalf("region %s: tile %s has locale filters: %+v", region, tile.Name, tile)
+			}
+			image := httptest.NewRecorder()
+			mux.ServeHTTP(image, httptest.NewRequest(http.MethodGet, tile.Image.URL, nil))
+			if image.Code != http.StatusOK || image.Header().Get("Content-Type") != "image/png" {
+				t.Fatalf("tile %s: image status %d", tile.Name, image.Code)
+			}
+			art, err := png.Decode(image.Body)
+			if err != nil {
+				t.Fatalf("tile %s: decode PNG: %v", tile.Name, err)
+			}
+			if _, _, _, alpha := art.At(0, 0).RGBA(); alpha != 0 {
+				t.Fatalf("tile %s: expected transparent padding", tile.Name)
+			}
+			page := httptest.NewRecorder()
+			mux.ServeHTTP(page, httptest.NewRequest(http.MethodGet, tile.Target.URL, nil))
+			if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "<h1>"+tile.Name+"</h1>") {
+				t.Fatalf("tile %s: unexpected target page, status %d", tile.Name, page.Code)
+			}
+		}
+	}
+}
+
 func TestNativeCountryList(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterNative(mux, nil, nil)
@@ -102,6 +143,49 @@ func TestNativeCountryList(t *testing.T) {
 			limit = 24
 		}
 		t.Fatalf("unexpected country framing: %x", body[:limit])
+	}
+}
+
+func TestNativeGuestSession(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterNative(mux, nil, nil)
+	const path = "/native/store/crGuestSess.action"
+	for _, test := range []struct {
+		url, form, locale string
+		status            int
+	}{
+		{"https://example.test", "country=US&language=en&yob=1990&mob=1&dob=1", "us\x00en", 200},
+		{"https://example.test", ".country=gb&.language=EN", "gb\x00en", 200},
+		{"https://example.test", "locale.country=US&locale.language=en&locale.yob=2000", "us\x00en", 200},
+		{"https://example.test", "first.country=us&first.language=en&second.country=gb&second.language=en", "", 200},
+		{"https://example.test", "first.country=us&second.language=en", "", 200},
+		{"https://example.test", "country=us&country=gb&language=en", "", 200},
+		{"https://example.test", "country=ca&language=en", "", 200},
+		{"http://example.test", "country=us&language=en", "", 403},
+	} {
+		request := httptest.NewRequest(http.MethodPost, test.url+path, strings.NewReader(test.form))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != test.status || len(response.Result().Cookies()) != 0 {
+			t.Fatalf("guest session: status %d, headers %v", response.Code, response.Header())
+		}
+		body := response.Body.String()
+		if test.locale == "" {
+			if test.status == 200 && body != "\x00\x46\x00\x00" {
+				t.Fatalf("guest session error: %x", body)
+			}
+			continue
+		}
+		if len(body) != 108 || body[:8] != "\x00\x00\x00\x00\x00\x5e\x00\x5c" || body[33:38] != test.locale ||
+			body[64:68] != "\x00\x5d\x00\x20" || body[100:] != "\x00\x01\x00\x04\x00\x16\x00\x00" {
+			t.Fatalf("unexpected guest response framing or locale")
+		}
+	}
+	logout := httptest.NewRecorder()
+	mux.ServeHTTP(logout, httptest.NewRequest(http.MethodPost, "https://example.test/native/store/delSess.action", nil))
+	if logout.Code != http.StatusOK || logout.Body.String() != "\x00\x00\x00\x00" || len(logout.Result().Cookies()) != 0 {
+		t.Fatalf("unexpected guest logout response: status %d", logout.Code)
 	}
 }
 

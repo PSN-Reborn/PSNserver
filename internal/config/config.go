@@ -7,6 +7,7 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -24,8 +25,11 @@ type Config struct {
 	TLSCertPath           string
 	TLSKeyPath            string
 	NativeXMPPAddr        string
+	NativeProfileHost     string
+	NativeAvatarPath      string
 	BasicResourceKey      []byte
 	TrophyResourceKey     []byte
+	TrophyServiceHost     string
 	MatchingResourceKey   []byte
 }
 
@@ -42,6 +46,15 @@ func Load() (Config, error) {
 		TLSCertPath:         os.Getenv("PSN_TLS_CERT"),
 		TLSKeyPath:          os.Getenv("PSN_TLS_KEY"),
 		NativeXMPPAddr:      os.Getenv("PSN_NATIVE_XMPP_ADDR"),
+		NativeProfileHost:   envOr("PSN_NATIVE_PROFILE_HOST", "psn.lcereborn.xyz"),
+		NativeAvatarPath:    os.Getenv("PSN_NATIVE_AVATAR_PATH"),
+		TrophyServiceHost:   os.Getenv("PSN_TROPHY_SERVICE_HOST"),
+	}
+	if net.ParseIP(c.NativeProfileHost) != nil || !validDNSName(c.NativeProfileHost) {
+		return Config{}, errors.New("PSN_NATIVE_PROFILE_HOST must be a DNS hostname")
+	}
+	if c.TrophyServiceHost != "" && (net.ParseIP(c.TrophyServiceHost) != nil || !validDNSName(c.TrophyServiceHost)) {
+		return Config{}, errors.New("PSN_TROPHY_SERVICE_HOST must be a DNS hostname")
 	}
 	for name, key := range map[string]*[]byte{
 		"PSN_BASIC_RESOURCE_KEY": &c.BasicResourceKey, "PSN_TROPHY_RESOURCE_KEY": &c.TrophyResourceKey,
@@ -98,4 +111,21 @@ func envOr(name, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func validDNSName(name string) bool {
+	if len(name) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }

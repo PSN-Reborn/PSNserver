@@ -15,20 +15,23 @@ func registrationOnlineIDValid(onlineID string) bool {
 	return onlineIDPattern.MatchString(onlineID) && !reserved
 }
 
-func (s *server) createAccount(ctx context.Context, id string, request registerRequest, hash string) error {
+func (s *server) createAccount(ctx context.Context, id string, request registerRequest, hash string, name compat.NativeName) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(context.Background())
-	result, err := tx.Exec(ctx, `INSERT INTO users(id, online_id, online_id_normalized, email, email_normalized, password_hash, display_name) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING`, id, request.OnlineID, strings.ToLower(request.OnlineID), request.Email, request.Email, hash, request.DisplayName)
+	result, err := tx.Exec(ctx, `INSERT INTO users(id, online_id, online_id_normalized, email, email_normalized, password_hash, display_name, native_first_name, native_last_name)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`, id, request.OnlineID, strings.ToLower(request.OnlineID), request.Email, request.Email, hash, request.DisplayName, name.First, name.Last)
 	if err != nil {
 		return err
 	}
 	if result.RowsAffected() == 0 {
 		// A retry after an uncertain commit must refer to the same account.
 		var matches bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users JOIN profiles ON profiles.user_id=users.id WHERE users.id=$1 AND online_id=$2 AND email=$3 AND password_hash=$4 AND display_name=$5)`, id, request.OnlineID, request.Email, hash, request.DisplayName).Scan(&matches)
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users JOIN profiles ON profiles.user_id=users.id
+			WHERE users.id=$1 AND online_id=$2 AND email=$3 AND password_hash=$4 AND display_name=$5
+			AND native_first_name=$6 AND native_last_name=$7)`, id, request.OnlineID, request.Email, hash, request.DisplayName, name.First, name.Last).Scan(&matches)
 		if err != nil {
 			return err
 		}
@@ -62,11 +65,12 @@ func (s *server) nativeRegistration() *compat.NativeRegistration {
 			err := s.db.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM users WHERE online_id_normalized=$1)`, strings.ToLower(onlineID)).Scan(&available)
 			return available, err
 		},
-		CreateAccount: func(ctx context.Context, id, email, onlineID, displayName, hash string) error {
+		CreateAccount: func(ctx context.Context, id, email, onlineID, hash string, name compat.NativeName) error {
 			if !registrationOnlineIDValid(onlineID) {
 				return compat.ErrNativeRegistrationConflict
 			}
-			err := s.createAccount(ctx, id, registerRequest{Email: email, OnlineID: onlineID, DisplayName: displayName}, hash)
+			request := registerRequest{Email: email, OnlineID: onlineID, DisplayName: name.First + " " + name.Last}
+			err := s.createAccount(ctx, id, request, hash, name)
 			if database.IsUniqueViolation(err) {
 				return compat.ErrNativeRegistrationConflict
 			}

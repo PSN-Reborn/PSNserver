@@ -1,12 +1,17 @@
 package server
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
+	"fmt"
+	"image/png"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,11 +22,47 @@ import (
 
 var nativeProfileDomain = regexp.MustCompile(`^[a-z]{2}\.np\.(np|community)\.playstation\.net$`)
 
+const nativeDefaultAvatarPath = "/np/resource/basic/ps3-avatar.png"
+
+var nativeStockAvatars = map[int32]string{
+	2117: "https://static-resource.np.community.playstation.net/avatar_m/WWS_A/A2117_m.png",
+}
+
+func loadNativeDefaultAvatar(path string) (http.HandlerFunc, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open native PS3 avatar: %w", err)
+	}
+	defer file.Close()
+	const maxAvatarSize = 128 << 10
+	data, err := io.ReadAll(io.LimitReader(file, maxAvatarSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("read native PS3 avatar: %w", err)
+	}
+	image, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || len(data) > maxAvatarSize || image.Width != 128 || image.Height != 128 {
+		return nil, errors.New("native PS3 avatar must be a 128x128 PNG no larger than 128 KiB")
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		http.ServeContent(w, r, "ps3-avatar.png", time.Time{}, bytes.NewReader(data))
+	}, nil
+}
+
 type nativeXMLRequest struct {
-	XMLName  xml.Name
-	Ticket   string            `xml:"ticket"`
-	JID      string            `xml:"jid"`
-	Trophies []nativeTrophySet `xml:"list>info"`
+	XMLName   xml.Name
+	Ticket    string            `xml:"ticket"`
+	JID       string            `xml:"jid"`
+	OnlineID  string            `xml:"online-id"`
+	Trophies  []nativeTrophySet `xml:"list>info"`
+	About     *string           `xml:"aboutme"`
+	Language1 *string           `xml:"language1"`
+	Language2 *string           `xml:"language2"`
+	Language3 *string           `xml:"language3"`
+	Avatar    struct {
+		ID *string `xml:"id,attr"`
+	} `xml:"avatar"`
 }
 
 type nativeProfile struct {
@@ -35,6 +76,7 @@ type nativeProfile struct {
 	Language3 string   `xml:"language3"`
 	About     string   `xml:"aboutme"`
 	Avatar    string   `xml:"avatarurl"`
+	AvatarID  *int32   `xml:"-"`
 	PTLP      string   `xml:"ptlp"`
 }
 
@@ -43,10 +85,15 @@ func (s *server) nativeSelfProfile(w http.ResponseWriter, r *http.Request, signe
 	if !ok {
 		return
 	}
+	s.nativeSelfProfileResponse(w, r, id)
+}
+
+func (s *server) nativeSelfProfileResponse(w http.ResponseWriter, r *http.Request, id compat.TicketIdentity) {
 	profile := nativeProfile{Result: "00", JID: id.OnlineID + "@us.np.np.playstation.net", Country: "us", Language1: "1", PTLP: "0"}
-	err := s.db.QueryRow(r.Context(), `SELECT u.display_name, p.description FROM users u JOIN profiles p ON p.user_id=u.id
+	err := s.db.QueryRow(r.Context(), `SELECT u.display_name, p.description, p.native_language1::text,
+		coalesce(p.native_language2::text, ''), coalesce(p.native_language3::text, ''), p.native_avatar_id FROM users u JOIN profiles p ON p.user_id=u.id
 		WHERE u.id=$1 AND u.account_epoch=$2 AND u.status='active' AND u.online_id=$3`, id.AccountID, id.Epoch, id.OnlineID).
-		Scan(&profile.Name, &profile.About)
+		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "invalid ticket", http.StatusUnauthorized)
 		return
@@ -55,7 +102,7 @@ func (s *server) nativeSelfProfile(w http.ResponseWriter, r *http.Request, signe
 		http.Error(w, "profile unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	writeNativeProfile(w, profile)
+	s.writeNativeProfile(w, profile)
 }
 
 func (s *server) nativePublicProfile(w http.ResponseWriter, r *http.Request) {
@@ -71,8 +118,10 @@ func (s *server) nativePublicProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	profile := nativeProfile{Result: "00", JID: jid, Country: "us", Language1: "1", PTLP: "0"}
-	err := s.db.QueryRow(r.Context(), `SELECT u.display_name FROM users u JOIN profiles p ON p.user_id=u.id
-		WHERE u.online_id_normalized=$1 AND u.status='active' AND p.privacy='public'`, strings.ToLower(name)).Scan(&profile.Name)
+	err := s.db.QueryRow(r.Context(), `SELECT u.display_name, p.description, p.native_language1::text,
+		coalesce(p.native_language2::text, ''), coalesce(p.native_language3::text, ''), p.native_avatar_id FROM users u JOIN profiles p ON p.user_id=u.id
+		WHERE u.online_id_normalized=$1 AND u.status='active' AND p.privacy='public'`, strings.ToLower(name)).
+		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -81,7 +130,93 @@ func (s *server) nativePublicProfile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "profile unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	writeNativeProfile(w, profile)
+	s.writeNativeProfile(w, profile)
+}
+
+func (s *server) nativeSearchJID(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.TLS == nil {
+		http.Error(w, "HTTPS required", http.StatusForbidden)
+		return
+	}
+	request, ok := readNativeXML(w, r, 4<<10)
+	if !ok {
+		return
+	}
+	if request.XMLName != (xml.Name{Local: "searchjid"}) || !onlineIDPattern.MatchString(request.OnlineID) {
+		http.Error(w, "invalid Online ID", http.StatusBadRequest)
+		return
+	}
+	result := struct {
+		XMLName xml.Name `xml:"searchjid"`
+		Result  string   `xml:"result,attr"`
+		JID     string   `xml:"jid,omitempty"`
+	}{Result: "00"}
+	var name string
+	err := s.db.QueryRow(r.Context(), `SELECT online_id FROM users WHERE online_id_normalized=$1 AND status='active'`, strings.ToLower(request.OnlineID)).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		result.Result = "01"
+	} else if err != nil {
+		http.Error(w, "lookup unavailable", http.StatusServiceUnavailable)
+		return
+	} else {
+		result.JID = name + "@us.np.np.playstation.net"
+	}
+	writeNativeXML(w, result)
+}
+
+func (s *server) nativeUpdateSelfProfile(w http.ResponseWriter, r *http.Request, signer *compat.NativeTicketSigner) {
+	request, id, ok := readNativeTicket(w, r, signer)
+	if !ok {
+		return
+	}
+	if request.XMLName != (xml.Name{Local: "profile"}) || request.About != nil && len(*request.About) > 63 {
+		http.Error(w, "invalid profile update", http.StatusBadRequest)
+		return
+	}
+	var avatarID *int32
+	if request.Avatar.ID != nil {
+		value, err := strconv.ParseInt(*request.Avatar.ID, 10, 32)
+		avatar := int32(value)
+		if err != nil || nativeStockAvatars[avatar] == "" {
+			http.Error(w, "unknown stock avatar", http.StatusBadRequest)
+			return
+		}
+		avatarID = &avatar
+	}
+	for index, language := range []*string{request.Language1, request.Language2, request.Language3} {
+		if language == nil || index > 0 && *language == "" {
+			continue
+		}
+		value, err := strconv.Atoi(*language)
+		if err != nil || value < 0 || value > 99 || strings.ContainsAny(*language, "+-") {
+			http.Error(w, "invalid profile language", http.StatusBadRequest)
+			return
+		}
+	}
+	// Lock the account row to serialize profile changes with account revocation.
+	profile := nativeProfile{Result: "00", JID: id.OnlineID + "@us.np.np.playstation.net", Country: "us", PTLP: "0"}
+	err := s.db.QueryRow(r.Context(), `WITH account AS (
+		SELECT id, display_name FROM users WHERE id=$1 AND account_epoch=$2 AND status='active' AND online_id=$3 FOR UPDATE
+	) UPDATE profiles p SET description=coalesce($4,p.description),
+		native_language1=coalesce($5::text::smallint,p.native_language1),
+		native_language2=CASE WHEN $6::text IS NULL THEN p.native_language2 ELSE nullif($6,'')::smallint END,
+		native_language3=CASE WHEN $7::text IS NULL THEN p.native_language3 ELSE nullif($7,'')::smallint END,
+		native_avatar_id=coalesce($8,p.native_avatar_id),
+		updated_at=now() FROM account WHERE p.user_id=account.id
+		RETURNING account.display_name, p.description, p.native_language1::text,
+		coalesce(p.native_language2::text,''), coalesce(p.native_language3::text,''), p.native_avatar_id`,
+		id.AccountID, id.Epoch, id.OnlineID, request.About, request.Language1, request.Language2, request.Language3, avatarID).
+		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "invalid ticket", http.StatusUnauthorized)
+		return
+	}
+	if err != nil {
+		http.Error(w, "profile unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	s.writeNativeProfile(w, profile)
 }
 
 func readNativeXML(w http.ResponseWriter, r *http.Request, limit int64) (nativeXMLRequest, bool) {
@@ -110,7 +245,7 @@ func readNativeTicket(w http.ResponseWriter, r *http.Request, signer *compat.Nat
 		return request, compat.TicketIdentity{}, false
 	}
 	verify := signer.Verify
-	if r.URL.Path == "/basic_view/sec/get_self_profile" {
+	if r.URL.Path == "/basic_view/sec/get_self_profile" || r.URL.Path == "/basic_update/sec/update_self_profile" {
 		verify = signer.VerifyProfileTicket
 	}
 	id, err := verify(raw, time.Now())
@@ -158,7 +293,15 @@ func (s *server) nativeAcknowledge(w http.ResponseWriter, r *http.Request, signe
 	}{XMLName: xml.Name{Local: element}, Result: "00"})
 }
 
-func writeNativeProfile(w http.ResponseWriter, profile nativeProfile) {
+func (s *server) writeNativeProfile(w http.ResponseWriter, profile nativeProfile) {
+	if s.cfg.NativeAvatarPath != "" {
+		profile.Avatar = "https://" + s.cfg.NativeProfileHost + nativeDefaultAvatarPath
+	}
+	if profile.AvatarID != nil {
+		if url := nativeStockAvatars[*profile.AvatarID]; url != "" {
+			profile.Avatar = url
+		}
+	}
 	for len(profile.Name) > 48 {
 		_, size := utf8.DecodeLastRuneInString(profile.Name)
 		profile.Name = profile.Name[:len(profile.Name)-size]

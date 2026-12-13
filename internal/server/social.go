@@ -45,3 +45,14 @@ func validUserID(value string) bool {
 	}
 	return true
 }
+
+func blockSocialPair(ctx context.Context, tx pgx.Tx, owner, target string) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO blocked_users(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, owner, target); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)`, owner, target); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM friend_requests WHERE (sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1)`, owner, target)
+	return err
+}

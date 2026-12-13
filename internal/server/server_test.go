@@ -11,6 +11,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"net"
@@ -103,7 +106,15 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0600); err != nil {
 			t.Fatal(err)
 		}
-		native, err := New(ctx, pool, config.Config{NativeTicketKeyPath: path}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		avatarPath := filepath.Join(t.TempDir(), "avatar.png")
+		var avatarPNG bytes.Buffer
+		if err := png.Encode(&avatarPNG, image.NewRGBA(image.Rect(0, 0, 128, 128))); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(avatarPath, avatarPNG.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		native, err := New(ctx, pool, config.Config{NativeTicketKeyPath: path, NativeProfileHost: "psn.example.com", NativeAvatarPath: avatarPath}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,9 +134,79 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if bind.Code != 200 || bind.Body.Len() != 100 || !bytes.Contains(bind.Body.Bytes(), []byte(onlineID)) {
 			t.Fatalf("unexpected binding response: %d, %d bytes", bind.Code, bind.Body.Len())
 		}
-		cam := post("/native/cam/authenticate.action", formType, url.Values{"username": {email}, "password": {account["password"]}}.Encode(), true)
-		if cam.Code != 200 || cam.Body.Len() != 222 || !bytes.HasPrefix(cam.Body.Bytes(), bind.Body.Bytes()) {
+		cam := post("/native/cam/authenticate.action", formType, url.Values{"username": {"\x01" + email}, "password": {account["password"]}}.Encode(), true)
+		if cam.Code != 200 || cam.Body.Len() != 222 {
 			t.Fatalf("unexpected native account-management response: %d, %d bytes", cam.Code, cam.Body.Len())
+		}
+		wantCAMBinding := bytes.Clone(bind.Body.Bytes())
+		copy(wantCAMBinding[8+0x22:], []byte{0, 0, 0, 1})
+		if !bytes.HasPrefix(cam.Body.Bytes(), wantCAMBinding) ||
+			!bytes.Equal(cam.Body.Bytes()[100:104], []byte{0, 0x5f, 0, 0x3c}) ||
+			!bytes.Equal(cam.Body.Bytes()[104+0x0c:104+0x10], []byte{0, 0, 0, 1}) {
+			t.Fatal("unexpected CAM binding or Account Information selector fields")
+		}
+		cookies := cam.Result().Cookies()
+		if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly {
+			t.Fatal("missing secure account management cookie")
+		}
+		camAction := func(action string, form url.Values, signedIn bool) *httptest.ResponseRecorder {
+			req := httptest.NewRequest("POST", "https://example.test/native/cam/"+action+".action", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", formType)
+			if signedIn {
+				req.AddCookie(cookies[0])
+			}
+			reply := httptest.NewRecorder()
+			native.ServeHTTP(reply, req)
+			return reply
+		}
+		for _, attempt := range []struct {
+			password string
+			cookie   bool
+			status   byte
+		}{{account["password"], true, 0}, {"wrong", true, 0x14}, {account["password"], false, 0x14}} {
+			got := camAction("verifyAccountPass", url.Values{"password": {attempt.password}}, attempt.cookie)
+			if got.Code != 200 || !bytes.Equal(got.Body.Bytes(), []byte{0, attempt.status, 0, 0}) {
+				t.Fatalf("unexpected CAM password verification: %d %x", got.Code, got.Body.Bytes())
+			}
+		}
+		for _, step := range []struct {
+			action string
+			form   url.Values
+			cookie bool
+			want   []byte
+		}{
+			{"getOptIn", nil, true, []byte{0, 0, 0, 0, 0, 0x68, 0, 8, 0, 0, 0, 1, 0, 0, 0, 1}},
+			{"setOptIn", url.Values{"scexOptinFlag": {"true"}}, false, []byte{0, 0x14, 0, 0}},
+			{"setOptIn", url.Values{"scexOptinFlag": {"true"}, "affiliatesOptinFlag": {"true"}}, true, make([]byte, 4)},
+			{"setOptIn", url.Values{"scexOptinFlag": {"false"}}, true, make([]byte, 4)},
+			{"setOptIn", url.Values{"affiliatesOptinFlag": {"false", "true"}}, true, []byte{0, 0x46, 0, 0}},
+			{"getOptIn", nil, true, []byte{0, 0, 0, 0, 0, 0x68, 0, 8, 0, 0, 0, 1, 0, 0, 0, 2}},
+		} {
+			if got := camAction(step.action, step.form, step.cookie); got.Code != 200 || !bytes.Equal(got.Body.Bytes(), step.want) {
+				t.Fatalf("unexpected CAM %s response: %d %x", step.action, got.Code, got.Body.Bytes())
+			}
+		}
+		nameReply := make([]byte, 8+0x46)
+		copy(nameReply[4:], []byte{0, 0x67, 0, 0x4e})
+		nameReply = append(nameReply, 0, 0x65, 0, 0, 0, 0x66, 0, 0)
+		if got := camAction("getName", nil, true); got.Code != 200 || !bytes.Equal(got.Body.Bytes(), nameReply) {
+			t.Fatalf("unexpected CAM name for existing account: %d %x", got.Code, got.Body.Bytes())
+		}
+		name := url.Values{"account.firstName": {"CAM"}, "account.lastName": {"Test"}}
+		if got := camAction("setName", name, false); got.Code != 200 || !bytes.Equal(got.Body.Bytes(), []byte{0, 0x14, 0, 0}) {
+			t.Fatalf("unauthenticated CAM name update: %d %x", got.Code, got.Body.Bytes())
+		}
+		if got := camAction("setName", name, true); got.Code != 200 || !bytes.Equal(got.Body.Bytes(), make([]byte, 4)) {
+			t.Fatalf("CAM name update: %d %x", got.Code, got.Body.Bytes())
+		}
+		copy(nameReply[8+4:], "CAM")
+		copy(nameReply[8+0x25:], "Test")
+		if got := camAction("getName", nil, true); got.Code != 200 || !bytes.Equal(got.Body.Bytes(), nameReply) {
+			t.Fatalf("CAM name readback: %d %x", got.Code, got.Body.Bytes())
+		}
+		camAction("delSess", nil, true)
+		if got := camAction("verifyAccountPass", url.Values{"password": {account["password"]}}, true); got.Code != 200 || !bytes.Equal(got.Body.Bytes(), []byte{0, 0x14, 0, 0}) {
+			t.Fatalf("closed CAM session reused: %d %x", got.Code, got.Body.Bytes())
 		}
 		form := url.Values{"type": {"0"}, "serviceid": {"IV0001-NPXS01001_00"}, "consoleid": {strings.Repeat("0", 64)}, "loginid": {email}, "password": {account["password"]}}
 		if result := post("/nav/auth", formType, form.Encode(), false); result.Code != 403 {
@@ -150,7 +231,7 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Run("XMPP bind and roster", func(t *testing.T) {
-			s := &server{db: pool, shutdown: ctx, hub: realtime.NewHub()}
+			s := &server{db: pool, shutdown: ctx, hub: realtime.NewHub(), nativeEvents: realtime.NewHub(), logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 			client, peer := net.Pipe()
 			defer client.Close()
 			go s.serveNativeXMPP(peer, signer)
@@ -194,19 +275,63 @@ func TestAccountSessionLifecycle(t *testing.T) {
 				"online_id": friendName, "email": "friend-" + email, "password": account["password"], "display_name": "Native Friend",
 			}, 201)
 			address := friendName + "@us.np.np.playstation.net"
-			if _, err := io.WriteString(client, `<presence type="subscribe" to="`+address+`"/>`); err != nil {
-				t.Fatal(err)
+			if got := exchange(`<iq type="set" id="add"><query xmlns="`+xmppRoster+`"><item jid="`+address+`"/></query></iq>`, `</iq>`); !strings.Contains(got, `type="result" id="add"`) {
+				t.Fatal(got)
 			}
-			exchange(`<iq type="get" id="sync"><ping xmlns="urn:xmpp:ping"/></iq>`, `</iq>`)
+			pendingItem := `<item jid="` + address + `" subscription="none" ask="subscribe"/>`
+			if got := exchange(`<presence type="subscribe" to="`+address+`"/>`, `</iq>`); !strings.Contains(got, pendingItem) || !strings.Contains(got, `type="set"`) {
+				t.Fatal(got)
+			}
+			if got := exchange(`<iq type="get" id="pending"><query xmlns="`+xmppRoster+`"/></iq>`, `</iq>`); !strings.Contains(got, pendingItem) {
+				t.Fatal(got)
+			}
 			var requestID string
 			if err := pool.QueryRow(ctx, `SELECT id FROM friend_requests WHERE sender_id=$1 AND recipient_id=$2`, registered["id"], friend["id"]).Scan(&requestID); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.mutateNativeFriend(compat.TicketIdentity{AccountID: friend["id"].(string), OnlineID: friendName, Epoch: 0}, onlineID+"@us.np.np.playstation.net", "subscribed"); err != nil {
+			friendIdentity := compat.TicketIdentity{AccountID: friend["id"].(string), OnlineID: friendName, Epoch: 0}
+			expiredIdentity := friendIdentity
+			expiredIdentity.Expires = time.Now().Add(-time.Minute).UnixMilli()
+			if !s.nativeXMPPAccountActive(expiredIdentity) {
+				t.Fatal("bound stream revalidation rejected an active account after ticket expiry")
+			}
+			expiredIdentity.Epoch++
+			if s.nativeXMPPAccountActive(expiredIdentity) {
+				t.Fatal("bound stream revalidation accepted a mismatched account epoch")
+			}
+			ownerAddress := onlineID + "@us.np.np.playstation.net"
+			incoming, err := s.nativeRosterEntries(friendIdentity)
+			if err != nil || len(incoming) != 1 || nativeRosterItem(incoming[0].Name, incoming[0].Subscription) != `<item jid="`+ownerAddress+`" subscription="none" asked="subscribe"/>` {
+				t.Fatalf("incoming roster: %v, %v", incoming, err)
+			}
+			if err := s.mutateNativeFriend(friendIdentity, ownerAddress, "subscribe"); err != nil {
 				t.Fatal(err)
 			}
-			if got := exchange(`<iq type="get" id="friends"><query xmlns="`+xmppRoster+`"/></iq>`, `</iq>`); !strings.Contains(got, address) {
+			if err := s.mutateNativeFriend(friendIdentity, ownerAddress, "subscribed"); err != nil {
+				t.Fatal(err)
+			}
+			var pending int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM friend_requests WHERE (sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1)`, registered["id"], friend["id"]).Scan(&pending); err != nil || pending != 0 {
+				t.Fatalf("pending requests after acceptance: count=%d err=%v", pending, err)
+			}
+			if got := exchange("", `</iq>`); !strings.Contains(got, `type="set"`) || !strings.Contains(got, `jid="`+address+`" subscription="both"`) {
 				t.Fatal(got)
+			}
+			exchange(`<presence/><iq type="get" id="online"><ping xmlns="urn:xmpp:ping"/></iq>`, `</iq>`)
+			friendPresence := s.hub.Connect(friendIdentity.AccountID)
+			defer s.hub.Disconnect(friendPresence)
+			s.nativePresenceChanged(friendIdentity.AccountID, false)
+			if got := exchange("", `/>`); !strings.Contains(got, `<presence from="`+address+`/ps3"/>`) {
+				t.Fatalf("live online status: %s", got)
+			}
+			s.hub.Disconnect(friendPresence)
+			s.nativePresenceChanged(friendIdentity.AccountID, true)
+			var lastOnline time.Time
+			if err := pool.QueryRow(ctx, `SELECT last_online_at FROM profiles WHERE user_id=$1`, friendIdentity.AccountID).Scan(&lastOnline); err != nil {
+				t.Fatal(err)
+			}
+			if got := exchange("", `</presence>`); !strings.Contains(got, `type="unavailable"`) || !strings.Contains(got, `<x xmlns="jabber:x:delay" stamp="`+lastOnline.UTC().Format(time.RFC3339)+`"/>`) {
+				t.Fatalf("live offline status: %s", got)
 			}
 			incomingID, err := auth.NewID()
 			if err != nil {
@@ -217,20 +342,95 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			}
 			fetch := `<iq type="get" id="stored"><fetch xmlns="` + xmppStored + `"/></iq>`
 			exchange(fetch, `</iq>`)
-			if got := exchange("", `</message>`); !strings.Contains(got, "Hello from a friend") || !strings.Contains(got, `delay="1"`) {
+			if got := exchange("", `</message>`); !strings.Contains(got, "<body>Hello from a friend</body>") || !strings.Contains(got, `delay="1"`) || strings.Contains(got, ` type=`) {
 				t.Fatal(got)
+			}
+			var storedID int64
+			if err := pool.QueryRow(ctx, `SELECT id FROM messages WHERE sender_id=$1 AND client_message_id=$2`, friendIdentity.AccountID, incomingID).Scan(&storedID); err != nil {
+				t.Fatal(err)
+			}
+			var confirmed bool
+			confirmation := `SELECT EXISTS (SELECT 1 FROM native_message_delivery WHERE message_id=$1 AND confirmed)`
+			if err := pool.QueryRow(ctx, confirmation, storedID).Scan(&confirmed); err != nil || confirmed {
+				t.Fatalf("socket write must not confirm delivery: %v, %v", confirmed, err)
+			}
+			exchange(fmt.Sprintf(`<iq type="set" id="stored-delete"><delete xmlns="%s"><item id="%d"/></delete></iq>`, xmppStored, storedID), `</iq>`)
+			if err := pool.QueryRow(ctx, confirmation, storedID).Scan(&confirmed); err != nil || !confirmed {
+				t.Fatalf("delete IQ must confirm delivery: %v, %v", confirmed, err)
 			}
 			exchange(fetch, `</iq>`)
 			if got := exchange(`<iq type="get" id="sync"><ping xmlns="urn:xmpp:ping"/></iq>`, `</iq>`); strings.Contains(got, "Hello from a friend") {
 				t.Fatal("message delivered twice")
 			}
-			stanza := `<message type="chat" id="out" to="` + address + `"><body>Reply</body></message>`
+			liveID, err := auth.NewID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := s.storeMessage(ctx, friendIdentity.AccountID, registered["id"].(string), liveID, "Live message", nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := exchange("", `</message>`); !strings.Contains(got, "Live message") {
+				t.Fatal(got)
+			}
+			stanza := `<message type="normal" id="out" to="` + address + `"><body>Reply</body></message>`
 			exchange(stanza+stanza+`<iq type="get" id="sync"><ping xmlns="urn:xmpp:ping"/></iq>`, `</iq>`)
 			var count int
 			if err := pool.QueryRow(ctx, `SELECT count(*) FROM messages WHERE sender_id=$1 AND recipient_id=$2 AND body='Reply'`, registered["id"], friend["id"]).Scan(&count); err != nil || count != 1 {
 				t.Fatalf("native message deduplication: count=%d err=%v", count, err)
 			}
-			exchange(`<presence type="unsubscribe" to="`+address+`"/><iq type="get" id="friends"><query xmlns="`+xmppRoster+`"/></iq>`, `</iq>`)
+			privacy := func(kind, id, namespace, content string) string {
+				t.Helper()
+				return exchange(`<iq type="`+kind+`" id="`+id+`"><query xmlns="`+namespace+`">`+content+`</query></iq>`, `</iq>`)
+			}
+			const list = `<list name="block"/>`
+			blockItem := func(action string) string {
+				return `<list name="block"><item type="jid" action="` + action + `" order="1" value="` + address + `"/></list>`
+			}
+			if got := privacy("set", "block", xmppSonyPrivacy, blockItem("deny")); !strings.Contains(got, `type="result"`) {
+				t.Fatal(got)
+			}
+			if got := exchange("", `</iq>`); !strings.Contains(got, `jid="`+address+`" subscription="remove"`) {
+				t.Fatalf("live roster after block: %s", got)
+			}
+			if got := privacy("get", "list", xmppPrivacy, list); !strings.Contains(got, address) {
+				t.Fatal(got)
+			}
+			if got := exchange(`<iq type="get" id="friends"><query xmlns="`+xmppRoster+`"/></iq>`, `</iq>`); strings.Contains(got, address) {
+				t.Fatal(got)
+			}
+			if got := exchange(`<presence type="subscribe" to="`+address+`"/>`, `</presence>`); !strings.Contains(got, "not-allowed") {
+				t.Fatal(got)
+			}
+			if got := privacy("set", "unblock", xmppSonyPrivacy, blockItem("remove")); !strings.Contains(got, `type="result"`) {
+				t.Fatal(got)
+			}
+			if got := privacy("get", "list", xmppSonyPrivacy, list); !strings.Contains(got, `<list name="block"></list>`) {
+				t.Fatal(got)
+			}
+			if err := s.mutateNativeFriend(friendIdentity, ownerAddress, "subscribe"); err != nil {
+				t.Fatal(err)
+			}
+			// A queued refresh can straddle the commit. Verify both pushes regardless of order.
+			first := exchange("", `/>`)
+			if strings.Contains(first, `type="subscribe"`) {
+				if got := exchange("", `</iq>`); !strings.Contains(got, `asked="subscribe"`) {
+					t.Fatalf("live incoming roster: %s", got)
+				}
+			} else {
+				if !strings.Contains(first, `asked="subscribe"`) {
+					t.Fatalf("live incoming roster: %s", first)
+				}
+				exchange("", `</iq>`)
+				if got := exchange("", `/>`); !strings.Contains(got, `type="subscribe"`) {
+					t.Fatalf("live incoming presence: %s", got)
+				}
+			}
+			if err := s.mutateNativeFriend(friendIdentity, ownerAddress, "unsubscribe"); err != nil {
+				t.Fatal(err)
+			}
+			if got := exchange("", `</iq>`); !strings.Contains(got, `jid="`+address+`" subscription="remove"`) {
+				t.Fatalf("live request removal: %s", got)
+			}
 			if _, err := pool.Exec(ctx, `DELETE FROM messages WHERE (sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1)`, registered["id"], friend["id"]); err != nil {
 				t.Fatal(err)
 			}
@@ -241,6 +441,20 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if result := readProfile(ticket.Body.Bytes()); result.Code != 200 || !strings.Contains(result.Body.String(), "<onlinename>Test User</onlinename>") {
 			t.Fatalf("native self profile: %d %s", result.Code, result.Body.String())
 		}
+		t.Run("Friends profile and avatar", func(t *testing.T) {
+			profile := post("/basic_view/func/get_profile", "text/xml", `<profile><jid>`+onlineID+`@us.np.np.playstation.net</jid></profile>`, true)
+			if profile.Code != http.StatusOK || !strings.Contains(profile.Body.String(), "<avatarurl>https://psn.example.com"+nativeDefaultAvatarPath+"</avatarurl>") {
+				t.Fatalf("native friend profile: %d %s", profile.Code, profile.Body.String())
+			}
+			avatar := httptest.NewRecorder()
+			native.ServeHTTP(avatar, httptest.NewRequest(http.MethodGet, "https://psn.example.com"+nativeDefaultAvatarPath, nil))
+			if avatar.Code != http.StatusOK || avatar.Header().Get("Content-Type") != "image/png" {
+				t.Fatalf("native friend avatar: %d %s", avatar.Code, avatar.Header().Get("Content-Type"))
+			}
+			if !bytes.Equal(avatar.Body.Bytes(), avatarPNG.Bytes()) {
+				t.Fatal("native friend avatar changed in transit")
+			}
+		})
 		padded := make([]byte, 635)
 		copy(padded, ticket.Body.Bytes())
 		if result := readProfile(padded); result.Code != 200 {
@@ -259,6 +473,43 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if result := readProfile(forged); result.Code != 401 {
 			t.Fatalf("modified ticket accepted: %d", result.Code)
 		}
+		t.Run("Account Information profile update", func(t *testing.T) {
+			update := func(raw []byte, fields string) *httptest.ResponseRecorder {
+				return post("/basic_update/sec/update_self_profile", "text/xml", "<profile><ticket>"+
+					base64.StdEncoding.EncodeToString(raw)+"</ticket>"+fields+"</profile>", true)
+			}
+			const fields = `<aboutme>XMB test</aboutme><language1>02</language1><language2>3</language2><language3/><avatar size="m"/>`
+			if result := update(forged, fields); result.Code != http.StatusUnauthorized {
+				t.Fatalf("modified profile update ticket accepted: %d", result.Code)
+			}
+			if result := update(ticket.Body.Bytes(), fields); result.Code != http.StatusOK {
+				t.Fatalf("profile update: %d %s", result.Code, result.Body.String())
+			}
+			const avatar = `<avatar size="l" id="2117"/>`
+			if result := update(forged, avatar); result.Code != http.StatusUnauthorized {
+				t.Fatalf("modified avatar update ticket accepted: %d", result.Code)
+			}
+			if result := update(ticket.Body.Bytes(), `<avatar size="l" id="999999"/>`); result.Code != http.StatusBadRequest {
+				t.Fatalf("unknown stock avatar: %d %s", result.Code, result.Body.String())
+			}
+			if result := update(ticket.Body.Bytes(), avatar); result.Code != http.StatusOK {
+				t.Fatalf("avatar update: %d %s", result.Code, result.Body.String())
+			}
+			if result := update(ticket.Body.Bytes(), `<language2/>`); result.Code != http.StatusOK {
+				t.Fatalf("clear optional language: %d %s", result.Code, result.Body.String())
+			}
+			result := readProfile(ticket.Body.Bytes())
+			const avatarURL = "<avatarurl>https://static-resource.np.community.playstation.net/avatar_m/WWS_A/A2117_m.png</avatarurl>"
+			for _, field := range []string{"<aboutme>XMB test</aboutme>", "<language1>2</language1>", "<language2></language2>", avatarURL} {
+				if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), field) {
+					t.Fatalf("profile readback missing %s: %d %s", field, result.Code, result.Body.String())
+				}
+			}
+			public := post("/basic_view/func/get_profile", "text/xml", "<profile><jid>"+onlineID+"@us.np.np.playstation.net</jid></profile>", true)
+			if public.Code != http.StatusOK || !strings.Contains(public.Body.String(), avatarURL) {
+				t.Fatalf("public profile avatar: %d %s", public.Code, public.Body.String())
+			}
+		})
 		const nativeGame = "NPWR98765_00"
 		if _, err := pool.Exec(ctx, `INSERT INTO trophy_games(id,title) VALUES($1,'Native test game') ON CONFLICT DO NOTHING`, nativeGame); err != nil {
 			t.Fatal(err)

@@ -2,6 +2,7 @@ package compat
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,11 +23,40 @@ var ErrNativeCredentials = errors.New("invalid native credentials")
 var nativeServiceID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,24}$`)
 
 func RegisterNative(mux *http.ServeMux, signer *NativeTicketSigner, authenticate NativeAuthenticator, registration ...*NativeRegistration) {
+	registerNative(mux, signer, authenticate, NativeCAM{}, registration...)
+}
+
+type NativeCAM struct {
+	Preferences NativeAccountPreferences
+	Name        NativeAccountName
+}
+
+func RegisterNativeWithCAM(mux *http.ServeMux, signer *NativeTicketSigner, authenticate NativeAuthenticator, registration *NativeRegistration, account NativeCAM) {
+	registerNative(mux, signer, authenticate, account, registration)
+}
+
+func registerNative(mux *http.ServeMux, signer *NativeTicketSigner, authenticate NativeAuthenticator, account NativeCAM, registration ...*NativeRegistration) {
 	mux.HandleFunc("POST /native/{service}/getCountries.action", serveCountries)
+	mux.HandleFunc("POST /native/store/crGuestSess.action", serveGuestSession)
+	mux.HandleFunc("POST /native/store/delSess.action", serveGuestLogout)
 	mux.HandleFunc("POST /nav/auth", func(w http.ResponseWriter, r *http.Request) {
 		serveNavAuth(w, r, signer, authenticate)
 	})
 	if signer != nil && authenticate != nil {
+		cam := &nativeAccountManagement{authenticate: authenticate, sessions: make(map[string]nativeAccountManagementSession)}
+		mux.HandleFunc("POST /native/cam/authenticate.action", func(w http.ResponseWriter, r *http.Request) {
+			serveBindAccount(w, r, signer, authenticate, true, cam.start)
+		})
+		mux.HandleFunc("POST /native/cam/verifyAccountPass.action", cam.verifyPassword)
+		mux.HandleFunc("POST /native/cam/delSess.action", cam.logout)
+		if account.Preferences != nil {
+			mux.HandleFunc("POST /native/cam/getOptIn.action", cam.optIn(account.Preferences, false))
+			mux.HandleFunc("POST /native/cam/setOptIn.action", cam.optIn(account.Preferences, true))
+		}
+		if account.Name != nil {
+			mux.HandleFunc("POST /native/cam/getName.action", cam.name(account.Name, false))
+			mux.HandleFunc("POST /native/cam/setName.action", cam.name(account.Name, true))
+		}
 		var wizard *registrationWizard
 		if len(registration) > 0 && registration[0] != nil {
 			wizard = &registrationWizard{backend: registration[0], signer: signer, attempts: make(map[string]*registrationAttempt)}
@@ -42,9 +73,9 @@ func RegisterNative(mux *http.ServeMux, signer *NativeTicketSigner, authenticate
 		mux.HandleFunc("POST /native/reg/getProv.action", serveRegistrationProvinces)
 		mux.HandleFunc("POST /native/reg/setResAddr.action", wizard.setAddress)
 		mux.HandleFunc("POST /native/reg/setOptIn.action", wizard.setOptIn)
-		for _, route := range []string{"/native/reg/bindAccount.action", "/native/reg/authenticate.action", "/native/cam/authenticate.action"} {
+		for _, route := range []string{"/native/reg/bindAccount.action", "/native/reg/authenticate.action"} {
 			mux.HandleFunc("POST "+route, func(w http.ResponseWriter, r *http.Request) {
-				serveBindAccount(w, r, signer, authenticate, route != "/native/reg/bindAccount.action")
+				serveBindAccount(w, r, signer, authenticate, route != "/native/reg/bindAccount.action", nil)
 			})
 		}
 	}
@@ -125,7 +156,7 @@ func (wizard *registrationWizard) setName(w http.ResponseWriter, r *http.Request
 	}
 	form := r.PostForm
 	for _, key := range [...]string{"account.firstName", "account.lastName"} {
-		if len(form[key]) != 1 || strings.TrimSpace(form.Get(key)) == "" {
+		if len(form[key]) != 1 || !validNativeName(form.Get(key)) {
 			writeNativeReply(w, []byte{0, 0x46, 0, 0})
 			return
 		}
@@ -136,17 +167,17 @@ func (wizard *registrationWizard) setName(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if wizard != nil {
-		displayName := strings.TrimSpace(form.Get("account.firstName")) + " " + strings.TrimSpace(form.Get("account.lastName"))
+		name := NativeName{First: strings.TrimSpace(form.Get("account.firstName")), Last: strings.TrimSpace(form.Get("account.lastName"))}
 		attempt := wizard.lockAttempt(w, r)
 		if attempt == nil {
 			return
 		}
 		defer attempt.Unlock()
-		if len(displayName) > 64 || attempt.submitted {
+		if len(name.First)+len(name.Last)+1 > 64 || attempt.submitted {
 			writeRegistrationError(w)
 			return
 		}
-		attempt.displayName = displayName
+		attempt.name = name
 	}
 	writeNativeReply(w, make([]byte, 4))
 }
@@ -316,7 +347,7 @@ func nativeAdultBirthDate(yearValue, monthValue, dayValue string, now time.Time)
 	return birth.Month() == time.Month(month) && !birth.AddDate(18, 0, 0).After(now)
 }
 
-func serveBindAccount(w http.ResponseWriter, r *http.Request, signer *NativeTicketSigner, authenticate NativeAuthenticator, accountManagement bool) {
+func serveBindAccount(w http.ResponseWriter, r *http.Request, signer *NativeTicketSigner, authenticate NativeAuthenticator, accountManagement bool, startSession func(http.ResponseWriter, string, TicketIdentity) error) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.TLS == nil {
 		http.Error(w, "HTTPS required", http.StatusForbidden)
@@ -327,12 +358,21 @@ func serveBindAccount(w http.ResponseWriter, r *http.Request, signer *NativeTick
 		writeNativeReply(w, []byte{0, 0x46, 0, 0})
 		return
 	}
-	id, err := authenticate(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"))
+	login := nativeSignInID(r.PostForm.Get("username"))
+	password := r.PostForm.Get("password")
+	id, err := authenticate(r.Context(), login, password)
 	if errors.Is(err, ErrNativeCredentials) {
+		if accountManagement {
+			slog.InfoContext(r.Context(), "XMB account management authentication rejected", "login_present", login != "", "password_present", password != "")
+		}
 		writeNativeReply(w, []byte{0, 0x14, 0, 0})
 		return
 	}
 	if err != nil {
+		http.Error(w, "account service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if startSession != nil && startSession(w, login, id) != nil {
 		http.Error(w, "account service unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -341,17 +381,184 @@ func serveBindAccount(w http.ResponseWriter, r *http.Request, signer *NativeTick
 	copy(value[8:25], id.OnlineID)
 	copy(value[25:28], "us")
 	copy(value[28:34], "en")
+	if accountManagement {
+		// RegCam copies this master-account flag into the Account Information selector.
+		binary.BigEndian.PutUint32(value[0x22:0x26], 1)
+	}
 	value = appendNativeElement(value, 0x5d, signer.bindingCredential(id))
 	reply := appendNativeElement(make([]byte, 4), 0x5e, value)
 	if accountManagement {
-		// Firmware requires settings and one service record even without billing.
-		reply = appendNativeElement(reply, 0x5f, make([]byte, 0x3c))
+		// RegCam maps the wire value 1 to age group 3 (adult).
+		settings := make([]byte, 0x3c)
+		binary.BigEndian.PutUint32(settings[0x0c:0x10], 1)
+		reply = appendNativeElement(reply, 0x5f, settings)
 		service := appendNativeList(make([]byte, 0x1e), 0x15, 0, nil)
 		service = appendNativeElement(service, 0x7d, nil)
 		service = appendNativeElement(service, 0x7e, nil)
 		reply = appendNativeList(reply, 0x16, 1, appendNativeElement(nil, 0x16, service))
 	}
 	writeNativeReply(w, reply)
+}
+
+const nativeCAMCookie = "psnreborn-cam"
+
+type nativeAccountManagementSession struct {
+	login, accountID string
+	epoch            int64
+	expires          time.Time
+}
+
+type nativeAccountManagement struct {
+	authenticate NativeAuthenticator
+	mu           sync.Mutex
+	sessions     map[string]nativeAccountManagementSession
+}
+
+type NativeOptIn struct {
+	PlayStation *bool
+	Affiliates  *bool
+}
+
+// NativeAccountPreferences reads preferences when both flags are nil, or updates the supplied flags.
+// The backend must check that the account is active and its epoch still matches.
+type NativeAccountPreferences func(context.Context, string, int64, NativeOptIn) (playStation, affiliates bool, err error)
+
+func (cam *nativeAccountManagement) session(r *http.Request) (nativeAccountManagementSession, bool) {
+	cookie, err := r.Cookie(nativeCAMCookie)
+	if err != nil {
+		return nativeAccountManagementSession{}, false
+	}
+	cam.mu.Lock()
+	session := cam.sessions[cookie.Value]
+	cam.mu.Unlock()
+	return session, time.Now().Before(session.expires)
+}
+
+func (cam *nativeAccountManagement) optIn(preferences NativeAccountPreferences, update bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil {
+			http.Error(w, "HTTPS required", http.StatusForbidden)
+			return
+		}
+		session, ok := cam.session(r)
+		if !ok {
+			writeNativeReply(w, []byte{0, 0x14, 0, 0})
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		if err := r.ParseForm(); err != nil {
+			writeNativeReply(w, []byte{0, 0x46, 0, 0})
+			return
+		}
+		var flags NativeOptIn
+		if update {
+			for key, flag := range map[string]**bool{"scexOptinFlag": &flags.PlayStation, "affiliatesOptinFlag": &flags.Affiliates} {
+				values, present := r.PostForm[key]
+				if !present {
+					continue
+				}
+				if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+					writeNativeReply(w, []byte{0, 0x46, 0, 0})
+					return
+				}
+				value := values[0] == "true"
+				*flag = &value
+			}
+		}
+		playStation, affiliates, err := preferences(r.Context(), session.accountID, session.epoch, flags)
+		if errors.Is(err, ErrNativeCredentials) {
+			writeNativeReply(w, []byte{0, 0x14, 0, 0})
+			return
+		}
+		if err != nil {
+			http.Error(w, "account service unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		reply := make([]byte, 4)
+		if !update {
+			// CAM dispatch state 9 calls RegCam 0xD8B18 for element 0x68.
+			// The UI tests whether each big-endian word equals 2 (opted in).
+			payload := make([]byte, 8)
+			payload[3], payload[7] = 1, 1
+			if playStation {
+				payload[3] = 2
+			}
+			if affiliates {
+				payload[7] = 2
+			}
+			reply = appendNativeElement(reply, 0x68, payload)
+		}
+		writeNativeReply(w, reply)
+	}
+}
+
+func (cam *nativeAccountManagement) start(w http.ResponseWriter, login string, id TicketIdentity) error {
+	var token [32]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return err
+	}
+	key, now := hex.EncodeToString(token[:]), time.Now()
+	const lifetime = 15 * time.Minute
+	cam.mu.Lock()
+	for key, session := range cam.sessions {
+		if !now.Before(session.expires) {
+			delete(cam.sessions, key)
+		}
+	}
+	if len(cam.sessions) >= 4096 {
+		cam.mu.Unlock()
+		return errors.New("account management session capacity reached")
+	}
+	cam.sessions[key] = nativeAccountManagementSession{login: login, accountID: id.AccountID, epoch: id.Epoch, expires: now.Add(lifetime)}
+	cam.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: nativeCAMCookie, Value: key, Path: "/native/cam/", MaxAge: int(lifetime.Seconds()), Secure: true, HttpOnly: true})
+	return nil
+}
+
+func (cam *nativeAccountManagement) verifyPassword(w http.ResponseWriter, r *http.Request) {
+	if r.TLS == nil {
+		http.Error(w, "HTTPS required", http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		writeNativeReply(w, []byte{0, 0x46, 0, 0})
+		return
+	}
+	session, ok := cam.session(r)
+	if !ok {
+		writeNativeReply(w, []byte{0, 0x14, 0, 0})
+		return
+	}
+	password := r.PostForm.Get("password")
+	if password == "" {
+		password = r.PostForm.Get("currentPassword")
+	}
+	id, err := cam.authenticate(r.Context(), session.login, password)
+	if err != nil && !errors.Is(err, ErrNativeCredentials) {
+		http.Error(w, "account service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if err != nil || id.AccountID != session.accountID || id.Epoch != session.epoch {
+		slog.InfoContext(r.Context(), "XMB account management password verification rejected", "session_cookie_present", true, "password_present", password != "")
+		writeNativeReply(w, []byte{0, 0x14, 0, 0})
+		return
+	}
+	writeNativeReply(w, make([]byte, 4))
+}
+
+func (cam *nativeAccountManagement) logout(w http.ResponseWriter, r *http.Request) {
+	if r.TLS == nil {
+		http.Error(w, "HTTPS required", http.StatusForbidden)
+		return
+	}
+	if cookie, err := r.Cookie(nativeCAMCookie); err == nil {
+		cam.mu.Lock()
+		delete(cam.sessions, cookie.Value)
+		cam.mu.Unlock()
+	}
+	http.SetCookie(w, &http.Cookie{Name: nativeCAMCookie, Path: "/native/cam/", MaxAge: -1, Secure: true, HttpOnly: true})
+	writeNativeReply(w, make([]byte, 4))
 }
 
 func serveNavAuth(w http.ResponseWriter, r *http.Request, signer *NativeTicketSigner, authenticate NativeAuthenticator) {
@@ -376,12 +583,7 @@ func serveNavAuth(w http.ResponseWriter, r *http.Request, signer *NativeTicketSi
 		http.Error(w, "HTTPS required", http.StatusForbidden)
 		return
 	}
-	login := r.PostForm.Get("loginid")
-	// XMB 4.93 can prefix the sign-in ID with a single non-NUL ASCII control byte.
-	if len(login) > 0 && (login[0] > 0 && login[0] < ' ' || login[0] == 0x7f) {
-		login = login[1:]
-	}
-	id, err := authenticate(r.Context(), login, r.PostForm.Get("password"))
+	id, err := authenticate(r.Context(), nativeSignInID(r.PostForm.Get("loginid")), r.PostForm.Get("password"))
 	if errors.Is(err, ErrNativeCredentials) {
 		// PS3 4.93 uses reason 0x21 to show Sony's device setup password screen.
 		// Reborn accepts its own account password, so use the generic sign-in error.
@@ -395,6 +597,14 @@ func serveNavAuth(w http.ResponseWriter, r *http.Request, signer *NativeTicketSi
 	id.Service = service
 	value, err := signer.issue(id, time.Now(), 15*time.Minute)
 	writeNavTicket(w, value, err)
+}
+
+// XMB 4.93 can prefix the sign-in ID with one non-NUL ASCII control byte.
+func nativeSignInID(login string) string {
+	if len(login) > 0 && (login[0] > 0 && login[0] < ' ' || login[0] == 0x7f) {
+		return login[1:]
+	}
+	return login
 }
 
 func writeNavTicket(w http.ResponseWriter, value []byte, err error) {

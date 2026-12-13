@@ -30,6 +30,7 @@ var updateHost = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?$`)
 
 type nsxDocument struct {
 	XMLName xml.Name `xml:"nsx"`
+	Version string   `xml:"ver,attr,omitempty"`
 	Rev     string   `xml:"rev,attr"`
 	LTID    string   `xml:"lt-id,attr,omitempty"`
 	Anno    string   `xml:"anno,attr"`
@@ -37,8 +38,11 @@ type nsxDocument struct {
 }
 
 type nsxSpace struct {
-	ID    string `xml:"id,attr"`
-	Multi string `xml:"multi,attr,omitempty"`
+	ID        string        `xml:"id,attr"`
+	Repeat    string        `xml:"rep,attr,omitempty"`
+	Multi     string        `xml:"multi,attr,omitempty"`
+	Anno      string        `xml:"anno,attr,omitempty"`
+	Materials []nsxMaterial `xml:"mtrl"`
 }
 
 func RegisterXMBResources(mux *http.ServeMux) {
@@ -57,7 +61,22 @@ func RegisterXMBResourcesWithKey(mux *http.ServeMux, basicKey []byte) {
 	mux.HandleFunc("GET /nsx/view/c/{category}/{file}", serveNSX)
 	mux.HandleFunc("GET /nsx/view/{key}/c/{category}/{file}", serveNSX)
 	mux.HandleFunc("GET /nsx/sec/{key}/c/{category}/{file}", serveNSX)
+	mux.HandleFunc("GET /np/resource/basic/avatar.xml", serveAvatarCatalog)
+	registerWhatsNew(mux)
 	mux.HandleFunc("GET /ps3-eula/psn/{file}", serveRegistrationNotice)
+}
+
+func serveAvatarCatalog(w http.ResponseWriter, r *http.Request) {
+	if r.TLS == nil {
+		http.Error(w, "HTTPS required", http.StatusForbidden)
+		return
+	}
+	// No premium avatars are offered by this service. Built-in avatars are local.
+	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "max-age=300")
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, xml.Header+`<nsx ver="1.0" rev="1"><spc id="premium-avatar" multi="o"/></nsx>`)
+	}
 }
 
 func serveRegistrationNotice(w http.ResponseWriter, r *http.Request) {
@@ -89,9 +108,15 @@ func serveRegistrationNotice(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func RegisterDiscoveryResources(mux *http.ServeMux, trophyKey, matchingKey []byte) {
+func RegisterDiscoveryResources(mux *http.ServeMux, trophyKey, matchingKey []byte, trophyHost string) {
+	trophy := `<?xml version="1.0" encoding="UTF-8"?><nptrophy status="maintenance"><interval>60</interval></nptrophy>`
+	if trophyHost != "" {
+		var host strings.Builder
+		_ = xml.EscapeText(&host, []byte(trophyHost))
+		trophy = `<?xml version="1.0" encoding="UTF-8"?><nptrophy status="alive"><trophy-fqdn>` + host.String() + `</trophy-fqdn><interval>60</interval></nptrophy>`
+	}
 	mux.HandleFunc("GET /np/resource/trophy/trophy-status.xml", func(w http.ResponseWriter, r *http.Request) {
-		writeSignedResource(w, r, trophyKey, `<?xml version="1.0" encoding="UTF-8"?><nptrophy status="maintenance"><interval>60</interval></nptrophy>`)
+		writeSignedResource(w, r, trophyKey, trophy)
 	})
 	mux.HandleFunc("GET /np/resource/title/{title}/matching/{resource}", func(w http.ResponseWriter, r *http.Request) {
 		title := r.PathValue("title")
@@ -100,6 +125,24 @@ func RegisterDiscoveryResources(mux *http.ServeMux, trophyKey, matchingKey []byt
 			return
 		}
 		writeSignedResource(w, r, matchingKey, `<?xml version="1.0" encoding="UTF-8"?><matching2 status="maintenance" titleid="`+title+`"/>`)
+	})
+}
+
+func RegisterSearchDiscovery(mux *http.ServeMux, host string, basicKey []byte) {
+	var escapedHost strings.Builder
+	_ = xml.EscapeText(&escapedHost, []byte(host))
+	mux.HandleFunc("GET /np/resource/basic/searchjid.xml", func(w http.ResponseWriter, r *http.Request) {
+		document := `<?xml version="1.0" encoding="UTF-8"?><searchjid><searchjid-fqdn>` + escapedHost.String() + `</searchjid-fqdn></searchjid>`
+		body := []byte(document)
+		if len(basicKey) == 20 {
+			body = signResource(body, basicKey)
+		}
+		w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(body)
+		}
 	})
 }
 
@@ -197,6 +240,10 @@ func serveNSX(w http.ResponseWriter, r *http.Request) {
 		}
 	case "NSXWSV":
 		if match := nsxWSV.FindStringSubmatch(file); match != nil {
+			if match[2] == "WHATSNEW" {
+				writeXML(w, r, whatsNewDocument())
+				return
+			}
 			id := "psn-xmb-" + strings.ToLower(strings.ReplaceAll(match[2], "_", "-"))
 			document = nsxDocument{Rev: "1", Anno: "max-age=3600", Space: nsxSpace{ID: id, Multi: "o"}}
 		}

@@ -33,6 +33,7 @@ type server struct {
 	passwordSlots    chan struct{}
 	dummyHash        string
 	hub              *realtime.Hub
+	nativeEvents     *realtime.Hub
 	shutdown         context.Context
 	socketSlots      chan struct{}
 	mail             mailer.SMTP
@@ -64,14 +65,14 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	if err != nil {
 		return nil, err
 	}
-	s := &server{db: db, cfg: cfg, logger: logger, passwordSlots: make(chan struct{}, 2), dummyHash: dummyHash, hub: realtime.NewHub(), shutdown: shutdown, socketSlots: make(chan struct{}, 256), mail: mailer.SMTP{Address: cfg.SMTPAddress, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.SMTPFrom}}
+	s := &server{db: db, cfg: cfg, logger: logger, passwordSlots: make(chan struct{}, 2), dummyHash: dummyHash, hub: realtime.NewHub(), nativeEvents: realtime.NewHub(), shutdown: shutdown, socketSlots: make(chan struct{}, 256), mail: mailer.SMTP{Address: cfg.SMTPAddress, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.SMTPFrom}}
 	if s.mail.Address != "" {
 		s.recoveryRequests = make(chan string, 64)
 		go s.runRecoveryMail(shutdown)
 	}
 	mux := http.NewServeMux()
 	compat.RegisterXMBResourcesWithKey(mux, cfg.BasicResourceKey)
-	compat.RegisterDiscoveryResources(mux, cfg.TrophyResourceKey, cfg.MatchingResourceKey)
+	compat.RegisterDiscoveryResources(mux, cfg.TrophyResourceKey, cfg.MatchingResourceKey, cfg.TrophyServiceHost)
 	if cfg.NativeTicketKeyPath != "" {
 		signer, err := compat.LoadNativeTicketSigner(cfg.NativeTicketKeyPath)
 		if err != nil {
@@ -82,11 +83,28 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 				return nil, err
 			}
 		}
-		compat.RegisterNative(mux, signer, s.nativeAuthenticate, s.nativeRegistration())
+		compat.RegisterNativeWithCAM(mux, signer, s.nativeAuthenticate, s.nativeRegistration(), compat.NativeCAM{
+			Preferences: s.nativeAccountPreferences,
+			Name:        s.nativeAccountName,
+		})
 		mux.HandleFunc("POST /basic_view/sec/get_self_profile", func(w http.ResponseWriter, r *http.Request) {
 			s.nativeSelfProfile(w, r, signer)
 		})
+		mux.HandleFunc("POST /basic_update/sec/update_self_profile", func(w http.ResponseWriter, r *http.Request) {
+			s.nativeUpdateSelfProfile(w, r, signer)
+		})
 		mux.HandleFunc("POST /basic_view/func/get_profile", s.nativePublicProfile)
+		if cfg.NativeAvatarPath != "" {
+			avatar, err := loadNativeDefaultAvatar(cfg.NativeAvatarPath)
+			if err != nil {
+				return nil, err
+			}
+			mux.HandleFunc("GET "+nativeDefaultAvatarPath, avatar)
+		}
+		if cfg.TrophyServiceHost != "" {
+			compat.RegisterSearchDiscovery(mux, cfg.TrophyServiceHost, cfg.BasicResourceKey)
+		}
+		mux.HandleFunc("POST /basic_view/func/search_jid", s.nativeSearchJID)
 		mux.HandleFunc("POST /trophy/sec/sync_trophies", func(w http.ResponseWriter, r *http.Request) {
 			s.nativeSyncTrophies(w, r, signer)
 		})
@@ -190,7 +208,7 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not create account")
 		return
 	}
-	if err := s.createAccount(r.Context(), id, request, hash); err != nil {
+	if err := s.createAccount(r.Context(), id, request, hash, compat.NativeName{}); err != nil {
 		if database.IsUniqueViolation(err) {
 			writeError(w, http.StatusConflict, "email or online ID already exists")
 			return
@@ -423,6 +441,7 @@ func (s *server) sendFriendRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.notify(target, "friend.requested", requestID)
+	s.nativeSocialChanged(id, target)
 	writeJSON(w, 201, map[string]string{"id": requestID})
 }
 func (s *server) listFriendRequests(w http.ResponseWriter, r *http.Request) {
@@ -513,6 +532,7 @@ func (s *server) acceptFriendRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.notify(sender, "friend.accepted", id)
+	s.nativeSocialChanged(id, sender)
 	w.WriteHeader(204)
 }
 func (s *server) rejectFriendRequest(w http.ResponseWriter, r *http.Request) {
@@ -554,6 +574,7 @@ func (s *server) rejectFriendRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "could not commit removal")
 		return
 	}
+	s.nativeSocialChanged(sender, recipient)
 	w.WriteHeader(204)
 }
 func (s *server) listFriends(w http.ResponseWriter, r *http.Request) {
@@ -621,6 +642,7 @@ func (s *server) removeFriend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "could not commit removal")
 		return
 	}
+	s.nativeSocialChanged(id, target)
 	w.WriteHeader(204)
 }
 func (s *server) blockUser(w http.ResponseWriter, r *http.Request) {
@@ -644,22 +666,15 @@ func (s *server) blockUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "could not lock relationship")
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `INSERT INTO blocked_users(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, id, target); err != nil {
+	if err := blockSocialPair(r.Context(), tx, id, target); err != nil {
 		writeError(w, 500, "could not block user")
-		return
-	}
-	if _, err := tx.Exec(r.Context(), `DELETE FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)`, id, target); err != nil {
-		writeError(w, 500, "could not remove friendship")
-		return
-	}
-	if _, err := tx.Exec(r.Context(), `DELETE FROM friend_requests WHERE (sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1)`, id, target); err != nil {
-		writeError(w, 500, "could not remove requests")
 		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, 500, "could not commit block")
 		return
 	}
+	s.nativeSocialChanged(id, target)
 	w.WriteHeader(204)
 }
 func (s *server) unblockUser(w http.ResponseWriter, r *http.Request) {
