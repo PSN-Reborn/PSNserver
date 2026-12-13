@@ -280,6 +280,34 @@ func TestNativeRegistrationProvinceList(t *testing.T) {
 	}
 }
 
+func TestNativeCAMProvinceList(t *testing.T) {
+	cam := &nativeAccountManagement{sessions: map[string]nativeAccountManagementSession{
+		"active":  {expires: time.Now().Add(time.Minute)},
+		"expired": {expires: time.Now().Add(-time.Minute)},
+	}}
+	for _, test := range []struct {
+		origin, token string
+		status        int
+		body          string
+	}{
+		{"https://example.test", "active", http.StatusOK, string(nativeUSProvinces)},
+		{"https://example.test", "expired", http.StatusOK, "\x00\x14\x00\x00"},
+		{"https://example.test", "", http.StatusOK, "\x00\x14\x00\x00"},
+		{"http://example.test", "active", http.StatusForbidden, "HTTPS required\n"},
+	} {
+		request := httptest.NewRequest(http.MethodPost, test.origin+"/native/cam/getProv.action", nil)
+		if test.token != "" {
+			request.AddCookie(&http.Cookie{Name: nativeCAMCookie, Value: test.token})
+		}
+		response := httptest.NewRecorder()
+		cam.provinces(response, request)
+		if response.Code != test.status || response.Body.String() != test.body {
+			t.Errorf("%s with %q: status %d, body length %d; want %d, %d", test.origin, test.token,
+				response.Code, response.Body.Len(), test.status, len(test.body))
+		}
+	}
+}
+
 func TestNativeRegistrationName(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterNative(mux, &NativeTicketSigner{}, func(context.Context, string, string) (TicketIdentity, error) {

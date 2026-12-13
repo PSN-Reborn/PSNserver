@@ -49,6 +49,7 @@ func registerNative(mux *http.ServeMux, signer *NativeTicketSigner, authenticate
 		})
 		mux.HandleFunc("POST /native/cam/verifyAccountPass.action", cam.verifyPassword)
 		mux.HandleFunc("POST /native/cam/delSess.action", cam.logout)
+		mux.HandleFunc("POST /native/cam/getProv.action", cam.provinces)
 		if account.Preferences != nil {
 			mux.HandleFunc("POST /native/cam/getOptIn.action", cam.optIn(account.Preferences, false))
 			mux.HandleFunc("POST /native/cam/setOptIn.action", cam.optIn(account.Preferences, true))
@@ -223,11 +224,27 @@ func (wizard *registrationWizard) setAddress(w http.ResponseWriter, r *http.Requ
 	writeNativeReply(w, make([]byte, 4))
 }
 
+func (cam *nativeAccountManagement) provinces(w http.ResponseWriter, r *http.Request) {
+	if r.TLS == nil {
+		http.Error(w, "HTTPS required", http.StatusForbidden)
+		return
+	}
+	if _, ok := cam.session(r); !ok {
+		writeNativeReply(w, []byte{0, 0x14, 0, 0})
+		return
+	}
+	writeUSProvinces(w, r)
+}
+
 func serveRegistrationProvinces(w http.ResponseWriter, r *http.Request) {
 	if r.TLS == nil {
 		http.Error(w, "HTTPS required", http.StatusForbidden)
 		return
 	}
+	writeUSProvinces(w, r)
+}
+
+func writeUSProvinces(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
 		writeNativeReply(w, []byte{0, 0x46, 0, 0})
