@@ -86,6 +86,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 		compat.RegisterNativeWithCAM(mux, signer, s.nativeAuthenticate, s.nativeRegistration(), compat.NativeCAM{
 			Preferences: s.nativeAccountPreferences,
 			Name:        s.nativeAccountName,
+			Address:     s.nativeAccountAddress,
 		})
 		mux.HandleFunc("POST /basic_view/sec/get_self_profile", func(w http.ResponseWriter, r *http.Request) {
 			s.nativeSelfProfile(w, r, signer)

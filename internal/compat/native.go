@@ -29,6 +29,7 @@ func RegisterNative(mux *http.ServeMux, signer *NativeTicketSigner, authenticate
 type NativeCAM struct {
 	Preferences NativeAccountPreferences
 	Name        NativeAccountName
+	Address     NativeAccountAddress
 }
 
 func RegisterNativeWithCAM(mux *http.ServeMux, signer *NativeTicketSigner, authenticate NativeAuthenticator, registration *NativeRegistration, account NativeCAM) {
@@ -57,6 +58,10 @@ func registerNative(mux *http.ServeMux, signer *NativeTicketSigner, authenticate
 		if account.Name != nil {
 			mux.HandleFunc("POST /native/cam/getName.action", cam.name(account.Name, false))
 			mux.HandleFunc("POST /native/cam/setName.action", cam.name(account.Name, true))
+		}
+		if account.Address != nil {
+			mux.HandleFunc("POST /native/cam/getResAddr.action", cam.address(account.Address, false))
+			mux.HandleFunc("POST /native/cam/setResAddr.action", cam.address(account.Address, true))
 		}
 		var wizard *registrationWizard
 		if len(registration) > 0 && registration[0] != nil {

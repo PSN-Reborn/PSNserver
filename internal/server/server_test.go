@@ -204,6 +204,29 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if got := camAction("getName", nil, true); got.Code != 200 || !bytes.Equal(got.Body.Bytes(), nameReply) {
 			t.Fatalf("CAM name readback: %d %x", got.Code, got.Body.Bytes())
 		}
+		address := url.Values{
+			"address.1": {"123 Test St"}, "address.2": {"Unit 5"},
+			"address.city": {"Test City"}, "address.province": {"CA"}, "address.postalCode": {"90001"},
+		}
+		const emptyAddress = "\x00\x00\x00\x00\x00\x4f\x00\x00\x00\x50\x00\x00\x00\x51\x00\x00\x00\x52\x00\x00\x00\x36\x00\x00\x00\x54\x00\x00"
+		const savedAddress = "\x00\x00\x00\x00\x00\x4f\x00\x0c123 Test St\x00\x00\x50\x00\x07Unit 5\x00\x00\x51\x00\x00" +
+			"\x00\x52\x00\x0aTest City\x00\x00\x36\x00\x03CA\x00\x00\x54\x00\x0690001\x00"
+		for _, step := range []struct {
+			action string
+			form   url.Values
+			cookie bool
+			want   string
+		}{
+			{"getResAddr", nil, true, emptyAddress},
+			{"setResAddr", address, false, "\x00\x14\x00\x00"},
+			{"setResAddr", url.Values{"address.1": {"duplicate", "fields"}}, true, "\x00\x46\x00\x00"},
+			{"setResAddr", address, true, "\x00\x00\x00\x00"},
+			{"getResAddr", nil, true, savedAddress},
+		} {
+			if got := camAction(step.action, step.form, step.cookie); got.Code != 200 || got.Body.String() != step.want {
+				t.Fatalf("unexpected CAM %s response: %d %x", step.action, got.Code, got.Body.Bytes())
+			}
+		}
 		camAction("delSess", nil, true)
 		if got := camAction("verifyAccountPass", url.Values{"password": {account["password"]}}, true); got.Code != 200 || !bytes.Equal(got.Body.Bytes(), []byte{0, 0x14, 0, 0}) {
 			t.Fatalf("closed CAM session reused: %d %x", got.Code, got.Body.Bytes())
