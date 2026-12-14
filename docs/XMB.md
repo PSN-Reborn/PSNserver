@@ -174,6 +174,11 @@ does not provide this native XMB path.
   The additional verified IDs are `2027–2029`, `2031`, `2071–2082`, and
   `2103–2105`; the PostgreSQL profile test saves `2071`, checks that both
   self and public profiles return its URL, and rejects the gap `2030`.
+  In a live 4.93 XMB session under Kosmos, the picker also saved the new
+  stock ID `2073`. PostgreSQL reported `2073`, and reopening Avatar showed
+  the matching image as the current avatar. Other selections in that
+  session still returned HTTP 400 and showed `8002A10D`; their submitted
+  IDs were not captured.
   Regional CDN series use distinct paths: the audit found `WWS_J/J0001–J0050`,
   `WWS_E/E0001–E0040`, `SCEI/I0001–I0083`, and `3RD/30000–30009`.
   Those filenames establish image availability, but do not establish the
