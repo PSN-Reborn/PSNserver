@@ -179,6 +179,12 @@ does not provide this native XMB path.
   the matching image as the current avatar. Other selections in that
   session still returned HTTP 400 and showed `8002A10D`; their submitted
   IDs were not captured.
+  After an emulator restart, the Friends list showed Kosmos's `2073` image.
+  Opening the self card returned `80022D86`. Kernel's full card opened but
+  showed the default image; the public profile returned an HTTPS URL for
+  the current ID `2114`, and VSH passed that URL to `sys_fs_open`, which
+  returned `CELL_ENOENT`. Both Sony CDN URLs returned HTTP 200 PNGs from
+  Windows. Friends list rendering and full-card rendering are distinct checks.
   Regional CDN series use distinct paths: the audit found `WWS_J/J0001–J0050`,
   `WWS_E/E0001–E0040`, `SCEI/I0001–I0083`, and `3RD/30000–30009`.
   Those filenames establish image availability, but do not establish the
