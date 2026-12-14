@@ -170,6 +170,22 @@ does not provide this native XMB path.
   `/avatar_m/WWS_A/A2117_m.png`. Migration `015` stores the verified stock
   selection with the rest of the profile. Self and public profile responses
   use the CDN HTTPS URL for the saved selection.
+  The `WWS_A` audit found 79 HTTPS PNGs in IDs `1–200` and `1900–2350`.
+  The additional verified IDs are `2027–2029`, `2031`, `2071–2082`, and
+  `2103–2105`; the PostgreSQL profile test saves `2071`, checks that both
+  self and public profiles return its URL, and rejects the gap `2030`.
+  Regional CDN series use distinct paths: the audit found `WWS_J/J0001–J0050`,
+  `WWS_E/E0001–E0040`, `SCEI/I0001–I0083`, and `3RD/30000–30009`.
+  Those filenames establish image availability, but do not establish the
+  avatar IDs or ownership data used by the native picker. VSH `0x2127F4`,
+  `0x21281C`, and `0x212988` look up `avatars`, `list`, and `avatarurl`;
+  `0x212888` reads an `id` through the decimal conversion at `0x1BE7B8`.
+  VSH `0x215404` writes the outgoing numeric avatar `id`; `0x215448`
+  conditionally adds the `pap` attribute. The update response parser at
+  `0x215EB8` also looks for `avatarticket`.
+  RegCam `0x74A3C` stores the `premium-avatar` type, and `0x646F0` calls
+  the local `.edat` scanner at `0x61BF8`. The test profiles had no avatar
+  EDAT fixtures, so premium selection and submission are unverified.
   The [Sony Account Management guide](https://manuals.playstation.net/document/en/ps3/current/accountinfo/accountinfo.html)
   lists Address as an editable Account Information item. In RegCam 4.93,
   the worker at `0x6F8C8` calls `0xCC22C` to decode residential address
