@@ -31,6 +31,7 @@ type Config struct {
 	TrophyResourceKey     []byte
 	TrophyServiceHost     string
 	MatchingResourceKey   []byte
+	ReportResourceKey     []byte
 }
 
 func Load() (Config, error) {
@@ -59,6 +60,7 @@ func Load() (Config, error) {
 	for name, key := range map[string]*[]byte{
 		"PSN_BASIC_RESOURCE_KEY": &c.BasicResourceKey, "PSN_TROPHY_RESOURCE_KEY": &c.TrophyResourceKey,
 		"PSN_MATCHING_RESOURCE_KEY": &c.MatchingResourceKey,
+		"PSN_REPORT_RESOURCE_KEY":   &c.ReportResourceKey,
 	} {
 		if value := os.Getenv(name); value != "" {
 			decoded, err := hex.DecodeString(value)

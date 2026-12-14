@@ -16,6 +16,7 @@ import (
 	"image/png"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -396,6 +397,33 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			var storedID int64
 			if err := pool.QueryRow(ctx, `SELECT id FROM messages WHERE sender_id=$1 AND client_message_id=$2`, friendIdentity.AccountID, incomingID).Scan(&storedID); err != nil {
 				t.Fatal(err)
+			}
+			const reportRoute = "/report/sec/send_griefreport"
+			reportXML := func(encodedTicket string, messageID int64) string {
+				return fmt.Sprintf(`<npgrief><ticket>%s</ticket><report category="IM"><messageid>%d</messageid><reason>1</reason><body>Forged body</body></report></npgrief>`, encodedTicket, messageID)
+			}
+			validReport := reportXML(base64.StdEncoding.EncodeToString(ticket.Body.Bytes()), storedID)
+			for _, denied := range []struct {
+				body   string
+				tls    bool
+				status int
+			}{
+				{validReport, false, http.StatusForbidden},
+				{reportXML("bad-ticket", storedID), true, http.StatusUnauthorized},
+				{reportXML(base64.StdEncoding.EncodeToString(ticket.Body.Bytes()), storedID+1), true, http.StatusNotFound},
+			} {
+				if got := post(reportRoute, "text/xml", denied.body, denied.tls); got.Code != denied.status {
+					t.Fatalf("report rejection: got %d, want %d", got.Code, denied.status)
+				}
+			}
+			for range 2 {
+				if got := post(reportRoute, "text/xml", validReport, true); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `<npgrief><result>00</result></npgrief>`) {
+					t.Fatalf("report submission: %d %s", got.Code, got.Body)
+				}
+			}
+			var reason, messageBody string
+			if err := pool.QueryRow(ctx, `SELECT r.reason,m.body FROM native_message_reports r JOIN messages m ON m.id=r.message_id WHERE r.message_id=$1`, storedID).Scan(&reason, &messageBody); err != nil || reason != "1" || messageBody != "Hello from a friend" {
+				t.Fatalf("stored report: reason=%q message=%q err=%v", reason, messageBody, err)
 			}
 			var confirmed bool
 			confirmation := `SELECT EXISTS (SELECT 1 FROM native_message_delivery WHERE message_id=$1 AND confirmed)`
@@ -1016,6 +1044,8 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	request("POST", "/v1/auth/recovery/complete", "", reset, 400)
 	adminLogin := request("POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "recovered password"}, 200)
 	adminToken := adminLogin["access_token"].(string)
+	request("GET", "/v1/admin/panel/news", "", nil, 401)
+	request("GET", "/v1/admin/panel/news", adminToken, nil, 403)
 	moderationPath := "/v1/admin/users/" + otherAccount["id"].(string) + "/status"
 	decision := map[string]string{"status": "suspended", "reason": "integration test"}
 	request("PATCH", moderationPath, adminToken, decision, 403)
@@ -1042,4 +1072,101 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	}
 	request("PUT", clientPath, adminToken, clientConfig, 409)
 	request("DELETE", clientPath, adminToken, nil, 204)
+	for _, section := range []string{"overview", "users", "reports", "audit", "oauth", "news"} {
+		request("GET", "/v1/admin/panel/"+section, adminToken, nil, 200)
+	}
+	var reportID int64
+	if err := pool.QueryRow(ctx, `WITH message AS (
+		INSERT INTO messages(sender_id,recipient_id,client_message_id,body) VALUES($1,$2,$3,'Review fixture') RETURNING id
+	) INSERT INTO native_message_reports(message_id,reason) SELECT id,'1' FROM message RETURNING message_id`,
+		otherAccount["id"], registered["id"], id).Scan(&reportID); err != nil {
+		t.Fatal(err)
+	}
+	reviewPath := fmt.Sprintf("/v1/admin/reports/%d", reportID)
+	review := map[string]string{"decision": "dismissed", "note": "integration review"}
+	request("PATCH", reviewPath, "", review, 401)
+	request("PATCH", reviewPath, adminToken, review, 204)
+	request("PATCH", reviewPath, adminToken, review, 409)
+	var reviewed bool
+	if err := pool.QueryRow(ctx, `SELECT decision='dismissed' AND review_note='integration review' AND reviewer_id=$2 AND reviewed_at IS NOT NULL
+		FROM native_message_reports WHERE message_id=$1`, reportID, registered["id"]).Scan(&reviewed); err != nil || !reviewed {
+		t.Fatalf("report review was not persisted: %v", err)
+	}
+	t.Run("What’s New publication lifecycle", func(t *testing.T) {
+		var picture bytes.Buffer
+		if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 486, 405))); err != nil {
+			t.Fatal(err)
+		}
+		save := func(method, route, state string, imageData []byte, status int) int {
+			t.Helper()
+			var payload bytes.Buffer
+			form := multipart.NewWriter(&payload)
+			for name, value := range map[string]string{"title": "Reborn & news", "body": "<script>test</script>", "state": state} {
+				if err := form.WriteField(name, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if imageData != nil {
+				file, err := form.CreateFormFile("image", "tile.png")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := file.Write(imageData); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(method, route, &payload)
+			req.Header.Set("Authorization", "Bearer "+adminToken)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			result := httptest.NewRecorder()
+			handler.ServeHTTP(result, req)
+			if result.Code != status {
+				t.Fatalf("save news: %d %s", result.Code, result.Body)
+			}
+			var item struct{ ID int }
+			if status == 200 {
+				if err := json.Unmarshal(result.Body.Bytes(), &item); err != nil || item.ID == 0 {
+					t.Fatalf("news ID missing: %v", err)
+				}
+			}
+			return item.ID
+		}
+		get := func(route string, status int) *httptest.ResponseRecorder {
+			t.Helper()
+			result := httptest.NewRecorder()
+			handler.ServeHTTP(result, httptest.NewRequest("GET", route, nil))
+			if result.Code != status {
+				t.Fatalf("GET %s: %d", route, result.Code)
+			}
+			return result
+		}
+		const newsAPI = "/v1/admin/news"
+		const feed = "/nsx/view/c/NSXWSV/NSXWSV-PN.P3.US-WHATSNEW00000001.xml"
+		save("POST", newsAPI, "published", []byte("invalid"), 400)
+		newsID := save("POST", newsAPI, "draft", picture.Bytes(), 200)
+		article := fmt.Sprintf("/nsx/whatsnew/news/%d", newsID)
+		edit := fmt.Sprintf("%s/%d", newsAPI, newsID)
+		get(article+"/image", 404)
+		if strings.Contains(get(feed, 200).Body.String(), article) {
+			t.Fatal("draft appeared in XMB feed")
+		}
+		save("PUT", edit, "published", nil, 200)
+		if text := get(feed, 200).Body.String(); !strings.Contains(text, article) || !strings.Contains(text, "Grand Theft Auto V") {
+			t.Fatal("published article or built-in tile missing from feed")
+		}
+		if text := get(article, 200).Body.String(); !strings.Contains(text, "&lt;script&gt;") || strings.Contains(text, "<script>") {
+			t.Fatal("article text was not HTML-escaped")
+		}
+		if result := get(article+"/image", 200); result.Header().Get("Content-Type") != "image/png" || !bytes.Equal(result.Body.Bytes(), picture.Bytes()) {
+			t.Fatal("published image did not match upload")
+		}
+		save("PUT", edit, "draft", nil, 200)
+		get(article, 404)
+		if strings.Contains(get(feed, 200).Body.String(), article) {
+			t.Fatal("unpublished article remained in XMB feed")
+		}
+	})
 }

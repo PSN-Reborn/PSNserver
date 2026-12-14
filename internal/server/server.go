@@ -72,7 +72,9 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 		go s.runRecoveryMail(shutdown)
 	}
 	mux := http.NewServeMux()
-	compat.RegisterXMBResourcesWithKey(mux, cfg.BasicResourceKey)
+	compat.RegisterXMBResourcesWithNews(mux, cfg.BasicResourceKey, s.whatsNewTiles)
+	mux.HandleFunc("GET /nsx/whatsnew/news/{id}", s.serveNews)
+	mux.HandleFunc("GET /nsx/whatsnew/news/{id}/image", s.serveNewsImage)
 	compat.RegisterDiscoveryResources(mux, cfg.TrophyResourceKey, cfg.MatchingResourceKey, cfg.TrophyServiceHost)
 	if cfg.NativeTicketKeyPath != "" {
 		signer, err := compat.LoadNativeTicketSigner(cfg.NativeTicketKeyPath)
@@ -107,6 +109,12 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 			compat.RegisterSearchDiscovery(mux, cfg.TrophyServiceHost, cfg.BasicResourceKey)
 		}
 		mux.HandleFunc("POST /basic_view/func/search_jid", s.nativeSearchJID)
+		if cfg.NativeProfileHost != "" && len(cfg.ReportResourceKey) == 20 {
+			compat.RegisterReportDiscovery(mux, cfg.NativeProfileHost, cfg.ReportResourceKey)
+		}
+		mux.HandleFunc("POST /report/sec/send_griefreport", func(w http.ResponseWriter, r *http.Request) {
+			s.nativeReportMessage(w, r, signer)
+		})
 		mux.HandleFunc("POST /trophy/sec/sync_trophies", func(w http.ResponseWriter, r *http.Request) {
 			s.nativeSyncTrophies(w, r, signer)
 		})
@@ -128,6 +136,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("GET /v1/status", s.status)
 	mux.HandleFunc("PATCH /v1/admin/users/{id}/status", s.moderateAccount)
+	s.registerAdminPanel(mux)
 	mux.HandleFunc("PUT /v1/admin/oauth/clients/{id}", s.manageOAuthClient)
 	mux.HandleFunc("DELETE /v1/admin/oauth/clients/{id}", s.manageOAuthClient)
 	mux.HandleFunc("POST /v1/auth/register", s.register)

@@ -2,6 +2,7 @@ package compat
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"embed"
 	"net/http"
@@ -104,9 +105,32 @@ type nsxCountry struct {
 	Code     string `xml:",chardata"`
 }
 
-func whatsNewDocument() nsxDocument {
+type WhatsNewTile struct {
+	ID          string
+	Title       string
+	PublishedAt time.Time
+	UpdatedAt   time.Time
+}
+
+type WhatsNewSource func(context.Context) ([]WhatsNewTile, error)
+
+func whatsNewDocument(ctx context.Context, news WhatsNewSource) nsxDocument {
 	document := nsxDocument{Version: "1.0", Rev: "4", LTID: "131", Anno: "max-age=300",
 		Space: nsxSpace{ID: "33537", Repeat: "t", Multi: "o", Anno: "csxad=0"}}
+	if news != nil {
+		if tiles, err := news(ctx); err == nil {
+			const date = "2006-01-02T15:04:05.000Z"
+			for _, tile := range tiles {
+				url := whatsNewOrigin + "/nsx/whatsnew/news/" + tile.ID
+				document.Space.Materials = append(document.Space.Materials, nsxMaterial{
+					ID: tile.ID, Name: tile.Title, From: tile.PublishedAt.UTC().Format(date), Until: "2100-12-31T23:59:00.000Z",
+					LastMod: tile.UpdatedAt.UTC().Format(date), Anno: "picks=1",
+					Image:  nsxLink{Type: "2", URL: url + "/image?v=" + tile.UpdatedAt.UTC().Format(date)},
+					Target: nsxLink{Type: "u", URL: url}, Country: nsxCountry{Code: "all"}, Language: "all",
+				})
+			}
+		}
+	}
 	for _, tile := range []struct{ id, title, image, target string }{
 		{"1900000001", "Minecraft: PlayStation 3 Edition", "minecraft.png", "/nsx/whatsnew/minecraft"},
 		{"1900000003", "Grand Theft Auto V", "gta-v.png", "/nsx/whatsnew/gta-v"},

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PSN Reborn — администрирование</title>
+    <link rel="stylesheet" href="/admin/panel.css">
+    <script defer src="/admin/panel.js"></script>
+</head>
+<body>
+<header><h1>PSN Reborn — администрирование</h1><button id="logout" hidden>Выйти</button></header>
+<main>
+    <p id="notice" role="status"></p>
+    <form id="login" method="post">
+        <label>Электронная почта <input name="email" type="email" autocomplete="username" required></label>
+        <label>Пароль <input name="password" type="password" autocomplete="current-password" required></label>
+        <button>Войти</button>
+    </form>
+    <section id="panel" hidden>
+        <nav aria-label="Разделы панели">
+            <button data-section="overview">Обзор</button><button data-section="users">Аккаунты</button>
+            <button data-section="reports">Жалобы</button><button data-section="audit">Журнал</button>
+            <button data-section="oauth">OAuth</button>
+            <button data-section="news">Новости</button>
+            <button id="password-toggle" type="button" aria-expanded="false" aria-controls="password">Сменить пароль</button>
+        </nav>
+        <form id="password" method="post" hidden>
+            <label>Текущий пароль <input name="current" type="password" autocomplete="current-password" required maxlength="128"></label>
+            <label>Новый пароль <input name="replacement" type="password" autocomplete="new-password" required minlength="20" maxlength="128"></label>
+            <button>Сменить пароль и выйти</button>
+        </form>
+        <form id="search" hidden><label>Online ID или UUID <input name="q" maxlength="100"></label><button>Найти</button></form>
+        <form id="oauth" hidden>
+            <label>ID клиента <input name="id" required maxlength="100"></label>
+            <label>Имя <input name="name" required maxlength="160"></label>
+            <label>Redirect URI, по одному на строку <textarea name="redirects" required></textarea></label>
+            <label>Scopes через пробел <input name="scopes" required></label>
+            <label><input name="public" type="checkbox" checked> Публичный клиент</label>
+            <button>Зарегистрировать</button>
+            <output id="client-secret"></output>
+        </form>
+        <form id="news" hidden>
+            <h2 id="news-editor">Новая новость</h2>
+            <label>Заголовок <input name="title" required maxlength="160"></label>
+            <label>Текст <textarea name="body" required maxlength="8000" rows="5"></textarea></label>
+            <label>Изображение: PNG 486×405, до 700 КиБ <input name="image" type="file" accept="image/png" required></label>
+            <label>Статус <select name="state"><option value="draft">Черновик</option><option value="published">Опубликована</option></select></label>
+            <button type="submit">Сохранить</button>
+            <button id="news-new" type="button">Новая новость</button>
+        </form>
+        <div id="results"></div>
+        <footer><button id="prev">Назад</button><span id="page"></span><button id="next">Далее</button></footer>
+    </section>
+</main>
+</body>
+</html>

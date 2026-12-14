@@ -7,6 +7,18 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "create-admin" {
+		if len(os.Args) != 4 {
+			fmt.Fprintln(os.Stderr, "Usage: psnctl create-admin <email> <online-id> (reads password from stdin)")
+			os.Exit(2)
+		}
+		if err := createAdmin(os.Args[2], os.Args[3], os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("Administrator created")
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "check-xmb-tls" {
 		if len(os.Args) != 4 {
 			fmt.Fprintln(os.Stderr, "Usage: psnctl check-xmb-tls <https-origin> <dev_flash/data/cert>")

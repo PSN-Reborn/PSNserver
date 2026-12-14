@@ -1,0 +1,174 @@
+package server
+
+import (
+	"embed"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/PSN-Reborn/PSNserver/internal/auth"
+)
+
+//go:embed adminui/*
+var adminAssets embed.FS
+
+func (s *server) registerAdminPanel(mux *http.ServeMux) {
+	for path, file := range map[string]string{"/admin": "index.html", "/admin/panel.js": "panel.js", "/admin/panel.css": "panel.css"} {
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+			http.ServeFileFS(w, r, adminAssets, "adminui/"+file)
+		})
+	}
+	mux.HandleFunc("GET /v1/admin/panel/{section}", s.adminPanelData)
+	mux.HandleFunc("PATCH /v1/admin/reports/{id}", s.adminReviewReport)
+	mux.HandleFunc("POST /v1/admin/news", s.adminSaveNews)
+	mux.HandleFunc("PUT /v1/admin/news/{id}", s.adminSaveNews)
+}
+
+func (s *server) panelAdmin(w http.ResponseWriter, r *http.Request) (string, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	actor, ok := s.authenticate(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid session")
+		return "", false
+	}
+	var allowed bool
+	err := s.db.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id=$1 AND administrator AND status='active')`, actor).Scan(&allowed)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "administration unavailable")
+		return "", false
+	}
+	if !allowed {
+		writeError(w, http.StatusForbidden, "administrator privileges required")
+		return "", false
+	}
+	return actor, true
+}
+
+func (s *server) adminPanelData(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.panelAdmin(w, r); !ok {
+		return
+	}
+	const pageSize = 50
+	page := 0
+	if value := r.URL.Query().Get("page"); value != "" {
+		var err error
+		page, err = strconv.Atoi(value)
+		if err != nil || page < 0 || page > 10000 {
+			writeError(w, http.StatusBadRequest, "invalid page")
+			return
+		}
+	}
+	var query string
+	args := []any{pageSize + 1, page * pageSize}
+	switch r.PathValue("section") {
+	case "overview":
+		query = `SELECT json_build_object('accounts', (SELECT count(*) FROM users),
+			'active_accounts', (SELECT count(*) FROM users WHERE status='active'),
+			'pending_reports', (SELECT count(*) FROM native_message_reports WHERE reviewed_at IS NULL),
+			'oauth_clients', (SELECT count(*) FROM oauth_clients))`
+		args = nil
+	case "users":
+		search := strings.TrimSpace(r.URL.Query().Get("q"))
+		if len(search) > 100 {
+			writeError(w, http.StatusBadRequest, "search too long")
+			return
+		}
+		query = `SELECT row_to_json(item) FROM (
+			SELECT id, online_id, display_name, status, administrator, created_at FROM users
+			WHERE $3='' OR strpos(online_id_normalized, lower($3)) > 0 OR id::text=$3
+			ORDER BY online_id_normalized, id LIMIT $1 OFFSET $2) item`
+		args = append(args, search)
+	case "reports":
+		query = `SELECT row_to_json(item) FROM (
+			SELECT r.message_id::text AS message_id, sender.id AS sender_id, sender.online_id AS sender,
+			recipient.online_id AS reporter, m.body, r.reason, r.created_at, r.decision, r.reviewed_at,
+			reviewer.online_id AS reviewer, r.review_note
+			FROM native_message_reports r JOIN messages m ON m.id=r.message_id
+			JOIN users sender ON sender.id=m.sender_id JOIN users recipient ON recipient.id=m.recipient_id
+			LEFT JOIN users reviewer ON reviewer.id=r.reviewer_id
+			ORDER BY (r.reviewed_at IS NULL) DESC, r.created_at DESC, r.message_id DESC LIMIT $1 OFFSET $2) item`
+	case "audit":
+		query = `SELECT row_to_json(item) FROM (
+			SELECT actor.online_id AS actor, target.online_id AS target, a.previous_status, a.status, a.reason, a.created_at
+			FROM moderation_actions a JOIN users actor ON actor.id=a.actor_id JOIN users target ON target.id=a.target_id
+			ORDER BY a.created_at DESC, a.id DESC LIMIT $1 OFFSET $2) item`
+	case "oauth":
+		query = `SELECT row_to_json(item) FROM (
+			SELECT client_id, name, redirect_uris, allowed_scopes, public_client FROM oauth_clients
+			ORDER BY client_id LIMIT $1 OFFSET $2) item`
+	case "news":
+		query = `SELECT row_to_json(item) FROM (
+			SELECT n.id,n.title,n.body,n.published_at,n.updated_at,u.online_id AS editor
+			FROM whats_new_news n JOIN users u ON u.id=n.updated_by
+			ORDER BY n.updated_at DESC,n.id DESC LIMIT $1 OFFSET $2) item`
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	rows, err := s.db.Query(r.Context(), query, args...)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "administration unavailable")
+		return
+	}
+	defer rows.Close()
+	items := make([]json.RawMessage, 0, pageSize+1)
+	for rows.Next() {
+		var item json.RawMessage
+		if err := rows.Scan(&item); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "administration unavailable")
+			return
+		}
+		items = append(items, item)
+	}
+	if rows.Err() != nil {
+		writeError(w, http.StatusServiceUnavailable, "administration unavailable")
+		return
+	}
+	more := len(items) > pageSize
+	if more {
+		items = items[:pageSize]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "has_more": more})
+}
+
+func (s *server) adminReviewReport(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.panelAdmin(w, r)
+	if !ok {
+		return
+	}
+	var request struct {
+		Decision string `json:"decision"`
+		Note     string `json:"note"`
+	}
+	if !decodeJSON(w, r, &request) {
+		return
+	}
+	messageID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	request.Note = strings.TrimSpace(request.Note)
+	if err != nil || messageID < 1 || len(request.Note) == 0 || len(request.Note) > 500 ||
+		(request.Decision != "dismissed" && request.Decision != "actioned") {
+		writeError(w, http.StatusBadRequest, "invalid review")
+		return
+	}
+	result, err := s.db.Exec(r.Context(), `WITH administrator AS MATERIALIZED (
+		SELECT id FROM users WHERE id=$2 AND administrator AND status='active' FOR UPDATE
+	), authorized AS MATERIALIZED (
+		SELECT s.user_id FROM sessions s JOIN administrator a ON a.id=s.user_id
+		WHERE s.token_hash=$3 AND s.oauth_client_id IS NULL AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() FOR UPDATE OF s
+	) UPDATE native_message_reports r SET reviewed_at=now(), reviewer_id=a.user_id, decision=$4, review_note=$5
+	FROM authorized a WHERE r.message_id=$1 AND r.reviewed_at IS NULL`,
+		messageID, actor, auth.TokenHash(bearer(r)), request.Decision, request.Note)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "could not save review")
+		return
+	}
+	if result.RowsAffected() == 0 {
+		writeError(w, http.StatusConflict, "report is missing, already reviewed, or session expired")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

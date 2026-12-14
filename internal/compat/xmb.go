@@ -50,6 +50,10 @@ func RegisterXMBResources(mux *http.ServeMux) {
 }
 
 func RegisterXMBResourcesWithKey(mux *http.ServeMux, basicKey []byte) {
+	RegisterXMBResourcesWithNews(mux, basicKey, nil)
+}
+
+func RegisterXMBResourcesWithNews(mux *http.ServeMux, basicKey []byte, news WhatsNewSource) {
 	mux.HandleFunc("GET /np/resource/basic/ttl.xml", func(w http.ResponseWriter, r *http.Request) { serveTTL(w, r, basicKey) })
 	mux.HandleFunc("GET /update/ps3/list/{region}/ps3-updatelist.txt", serveUpdateList)
 	mux.HandleFunc("GET /networktest/get_2m", serveTwoMB)
@@ -58,9 +62,9 @@ func RegisterXMBResourcesWithKey(mux *http.ServeMux, basicKey []byte) {
 	mux.HandleFunc("GET /networktest/trial.txt", serveTrial)
 	mux.HandleFunc("GET /nsx/log", acknowledgeTelemetry)
 	mux.HandleFunc("GET /nsx/sec/R9MD3C3K", acknowledgeTelemetry)
-	mux.HandleFunc("GET /nsx/view/c/{category}/{file}", serveNSX)
-	mux.HandleFunc("GET /nsx/view/{key}/c/{category}/{file}", serveNSX)
-	mux.HandleFunc("GET /nsx/sec/{key}/c/{category}/{file}", serveNSX)
+	for _, path := range []string{"/nsx/view/c/{category}/{file}", "/nsx/view/{key}/c/{category}/{file}", "/nsx/sec/{key}/c/{category}/{file}"} {
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) { serveNSX(w, r, news) })
+	}
 	mux.HandleFunc("GET /np/resource/basic/avatar.xml", serveAvatarCatalog)
 	registerWhatsNew(mux)
 	mux.HandleFunc("GET /ps3-eula/psn/{file}", serveRegistrationNotice)
@@ -125,6 +129,15 @@ func RegisterDiscoveryResources(mux *http.ServeMux, trophyKey, matchingKey []byt
 			return
 		}
 		writeSignedResource(w, r, matchingKey, `<?xml version="1.0" encoding="UTF-8"?><matching2 status="maintenance" titleid="`+title+`"/>`)
+	})
+}
+
+func RegisterReportDiscovery(mux *http.ServeMux, host string, key []byte) {
+	var escapedHost strings.Builder
+	_ = xml.EscapeText(&escapedHost, []byte(host))
+	document := xml.Header + `<npreport status="alive"><report-fqdn>` + escapedHost.String() + `</report-fqdn></npreport>`
+	mux.HandleFunc("GET /np/resource/report/report-status.xml", func(w http.ResponseWriter, r *http.Request) {
+		writeSignedResource(w, r, key, document)
 	})
 }
 
@@ -226,7 +239,7 @@ func serveTrial(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func serveNSX(w http.ResponseWriter, r *http.Request) {
+func serveNSX(w http.ResponseWriter, r *http.Request, news WhatsNewSource) {
 	if key := r.PathValue("key"); key != "" && !nsxKey.MatchString(key) {
 		http.NotFound(w, r)
 		return
@@ -241,7 +254,7 @@ func serveNSX(w http.ResponseWriter, r *http.Request) {
 	case "NSXWSV":
 		if match := nsxWSV.FindStringSubmatch(file); match != nil {
 			if match[2] == "WHATSNEW" {
-				writeXML(w, r, whatsNewDocument())
+				writeXML(w, r, whatsNewDocument(r.Context(), news))
 				return
 			}
 			id := "psn-xmb-" + strings.ToLower(strings.ReplaceAll(match[2], "_", "-"))
