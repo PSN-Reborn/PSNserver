@@ -189,8 +189,18 @@ does not provide this native XMB path.
   `0x226340–0x22634C` reads the decimal `id` attribute of `avatarurl`.
   For `2114`, the 79-byte URL fits the firmware buffer and the Friends
   cache matches the CDN PNG by SHA-256. Profile responses include the
-  saved stock ID alongside the URL; full-card rendering still needs a
-  live check with this response.
+  saved stock ID alongside the URL as of `4644ede`. After deployment,
+  Kosmos still saw the default icon on Kernel's full card in the in-game
+  XMB, while the Friends tile showed the Spider-Man avatar
+  (`psn-avatar-wire-friends.png`, `psn-avatar-wire-kernel-card-ready.png`).
+  The reverse check in standalone VSH also failed: Kernel opened Kosmos's
+  full card (`psn-avatar-wire-kosmos-card-ready.png`), and the public profile
+  request returned HTTP 200. At `0:11:06.943802`, VSH passed the HTTPS URL for
+  `A2073_m.png` to syscall 801 (`sys_fs_open`, wrapper at `0xADB50`), which
+  returned `CELL_ENOENT`. Kernel's Friends avatar cache already held the PNG.
+  These observations confirm the failure after a successful profile lookup;
+  the filesystem trace alone does not establish why the card's image loader
+  took that path.
   Regional CDN series use distinct paths: the audit found `WWS_J/J0001–J0050`,
   `WWS_E/E0001–E0040`, `SCEI/I0001–I0083`, and `3RD/30000–30009`.
   Those filenames establish image availability, but do not establish the
