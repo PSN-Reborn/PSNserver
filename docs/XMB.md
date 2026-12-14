@@ -194,6 +194,13 @@ does not provide this native XMB path.
   VSH `0x215404` writes the outgoing numeric avatar `id`; `0x215448`
   conditionally adds the `pap` attribute. The update response parser at
   `0x215EB8` also looks for `avatarticket`.
+  VSH request dispatch selects `/basic_view/func/get_avatar_category` for
+  operation `0x2E` (`0x222C50`) and `get_avatar_category_list` for `0x3E`
+  (`0x222C64`). The separate builders reference `get_avatar_list` at
+  `0x222DD4`, `get_available_avatar_list` at `0x222E8C`, and
+  `update_self_avatar` at `0x222FFC`. These are distinct from the NSX
+  `avatar.xml` resource; the references alone do not show which picker
+  paths call them or how ownership is encoded.
   RegCam `0x74A3C` stores the `premium-avatar` type, and `0x646F0` calls
   the local `.edat` scanner at `0x61BF8`. The test profiles had no avatar
   EDAT fixtures, so premium selection and submission are unverified.
