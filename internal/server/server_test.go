@@ -576,7 +576,7 @@ func TestAccountSessionLifecycle(t *testing.T) {
 				t.Fatalf("clear optional language: %d %s", result.Code, result.Body.String())
 			}
 			result := readProfile(ticket.Body.Bytes())
-			const avatarURL = "<avatarurl>https://static-resource.np.community.playstation.net/avatar_m/WWS_A/A2071_m.png</avatarurl>"
+			const avatarURL = `<avatarurl id="2071">https://static-resource.np.community.playstation.net/avatar_m/WWS_A/A2071_m.png</avatarurl>`
 			for _, field := range []string{"<aboutme>XMB test</aboutme>", "<language1>2</language1>", "<language2></language2>", avatarURL, cardColor} {
 				if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), field) {
 					t.Fatalf("profile readback missing %s: %d %s", field, result.Code, result.Body.String())

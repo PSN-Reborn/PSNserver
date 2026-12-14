@@ -79,20 +79,25 @@ type nativeXMLRequest struct {
 	} `xml:"avatar"`
 }
 
+type nativeProfileAvatar struct {
+	URL string `xml:",chardata"`
+	ID  *int32 `xml:"id,attr,omitempty"`
+}
+
 type nativeProfile struct {
-	XMLName   xml.Name `xml:"profile"`
-	Result    string   `xml:"result,attr"`
-	JID       string   `xml:"jid"`
-	Name      string   `xml:"onlinename"`
-	Country   string   `xml:"country"`
-	Language1 string   `xml:"language1"`
-	Language2 string   `xml:"language2"`
-	Language3 string   `xml:"language3"`
-	About     string   `xml:"aboutme"`
-	Avatar    string   `xml:"avatarurl"`
-	AvatarID  *int32   `xml:"-"`
-	CardColor string   `xml:"ucbgp,omitempty"`
-	PTLP      string   `xml:"ptlp"`
+	XMLName   xml.Name            `xml:"profile"`
+	Result    string              `xml:"result,attr"`
+	JID       string              `xml:"jid"`
+	Name      string              `xml:"onlinename"`
+	Country   string              `xml:"country"`
+	Language1 string              `xml:"language1"`
+	Language2 string              `xml:"language2"`
+	Language3 string              `xml:"language3"`
+	About     string              `xml:"aboutme"`
+	Avatar    nativeProfileAvatar `xml:"avatarurl"`
+	AvatarID  *int32              `xml:"-"`
+	CardColor string              `xml:"ucbgp,omitempty"`
+	PTLP      string              `xml:"ptlp"`
 }
 
 func (s *server) nativeSelfProfile(w http.ResponseWriter, r *http.Request, signer *compat.NativeTicketSigner) {
@@ -323,11 +328,11 @@ func (s *server) nativeAcknowledge(w http.ResponseWriter, r *http.Request, signe
 
 func (s *server) writeNativeProfile(w http.ResponseWriter, profile nativeProfile) {
 	if s.cfg.NativeAvatarPath != "" {
-		profile.Avatar = "https://" + s.cfg.NativeProfileHost + nativeDefaultAvatarPath
+		profile.Avatar.URL = "https://" + s.cfg.NativeProfileHost + nativeDefaultAvatarPath
 	}
 	if profile.AvatarID != nil {
 		if url := nativeStockAvatarURL(*profile.AvatarID); url != "" {
-			profile.Avatar = url
+			profile.Avatar = nativeProfileAvatar{URL: url, ID: profile.AvatarID}
 		}
 	}
 	for len(profile.Name) > 48 {

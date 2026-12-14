@@ -185,6 +185,12 @@ does not provide this native XMB path.
   the current ID `2114`, and VSH passed that URL to `sys_fs_open`, which
   returned `CELL_ENOENT`. Both Sony CDN URLs returned HTTP 200 PNGs from
   Windows. Friends list rendering and full-card rendering are distinct checks.
+  The profile parser at `0x226310` limits the URL to 127 bytes, then
+  `0x226340–0x22634C` reads the decimal `id` attribute of `avatarurl`.
+  For `2114`, the 79-byte URL fits the firmware buffer and the Friends
+  cache matches the CDN PNG by SHA-256. Profile responses include the
+  saved stock ID alongside the URL; full-card rendering still needs a
+  live check with this response.
   Regional CDN series use distinct paths: the audit found `WWS_J/J0001–J0050`,
   `WWS_E/E0001–E0040`, `SCEI/I0001–I0083`, and `3RD/30000–30009`.
   Those filenames establish image availability, but do not establish the
