@@ -210,7 +210,15 @@ does not provide this native XMB path.
   Kernel (PID `8124`), the card downloaded to `/dev_hdd0/tmp/friendim/*.dat`
   and rendered Kosmos's `2073` (`psn-avatar-https-kosmos-card.png`).
   Kernel's self card still returned `80022D86`
-  (`psn-avatar-https-self-card.png`).
+  (`psn-avatar-https-self-card.png`). Kosmos reproduced it over the loaded
+  Minecraft Tutorial (`psn-game-np-lle-self-card.png`). At 21:24:46–47 UTC,
+  nginx recorded HTTP 200 for trophy discovery and `get_multi_user_info_privacy`,
+  without `get_latest_trophies_privacy`; opening Kernel's card immediately
+  before that did reach `get_latest_trophies_privacy` and rendered the avatar.
+  In `profile_plugin.sprx`, `0x1F418–0x1F428` maps `0x80022D1A` to
+  `0x80022D86`, `0x25C68–0x25CA4` maps `0x80030C18` to `0x80022D1A`,
+  and `0x3F9F8–0x3FA30` maps `0x80010514` and `0x8001051C` to
+  `0x80030C18`. These are static mappings; the live origin is unconfirmed.
   Regional CDN series use distinct paths: the audit found `WWS_J/J0001–J0050`,
   `WWS_E/E0001–E0040`, `SCEI/I0001–I0083`, and `3RD/30000–30009`.
   Those filenames establish image availability, but do not establish the
