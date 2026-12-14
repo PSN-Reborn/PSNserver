@@ -477,6 +477,8 @@ Official RPCS3 `v0.0.44-20769-33afa21f` extracted the original 4.93 PUP. Its hea
 
 ### RePSN Windows client: in-game XMB comparison
 
+User-provided reference recording `20261214-0835-13.5149479.mp4` (local, 78 s): Minecraft launches from **Game** and reaches its title screen at `00:35`. The PS system menu (`Quit Game`, `Controller Settings`, power options) overlays the still-visible Minecraft screen at `00:37`; it closes by `00:44`. The separate, navigable in-game XMB opens at `00:45`, including **Game** and **Network**, with `Back to Game Screen` shown at `00:47`. XMB **Quit Game** opens its confirmation at `00:55`; the recording ends at `Please wait…`. This is visual evidence of both native PS menus and the translucent game backdrop. It does not show closing the full XMB to resume a loaded world or completing Quit Game.
+
 Evidence: local installed `RePSN/client/RePSN.exe`, SHA-256 `ca3a8ab816afd0d2f1419b18d8d2746764505f551c156d6bb0cdf119039ad861`, and local `RePSN/Data/log/RPCS3.log`. Addresses below are PE RVAs from the executable's COFF symbols and x64 disassembly.
 
 - **Separate Windows processes, one visible window.** `vsh_child_spawn` (`0x038fc320`) calls `repsn::host_child::spawn` (`0x03467910`), which creates a `Local\RePSNChild_<pid>_<counter>` shared mapping and calls `CreateProcessW` (`0x03468ce3`). The game window can be embedded in the VSH window. RePSN also has a `REPSN_SINGLE_PROCESS` switch, but this child IPC path does not establish overlay support with that switch enabled.
