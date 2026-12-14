@@ -201,6 +201,16 @@ does not provide this native XMB path.
   These observations confirm the failure after a successful profile lookup;
   the filesystem trace alone does not establish why the card's image loader
   took that path.
+  In 4.93 `profile_plugin.sprx`, `0x3E350–0x3E3AC` compares seven bytes
+  against `http://`. Its caller at `0x3E7BC` sends matching thumbnails to the
+  downloader, which parses the original URI at `0x3DBC8` and `0x3DC14`;
+  other strings go directly to the local image loader. Changing the compare
+  length at `0x3E364` to four routes HTTPS URLs to the native URI parser
+  without changing the URL or TLS settings. After restarting into VSH as
+  Kernel (PID `8124`), the card downloaded to `/dev_hdd0/tmp/friendim/*.dat`
+  and rendered Kosmos's `2073` (`psn-avatar-https-kosmos-card.png`).
+  Kernel's self card still returned `80022D86`
+  (`psn-avatar-https-self-card.png`).
   Regional CDN series use distinct paths: the audit found `WWS_J/J0001–J0050`,
   `WWS_E/E0001–E0040`, `SCEI/I0001–I0083`, and `3RD/30000–30009`.
   Those filenames establish image availability, but do not establish the
