@@ -27,10 +27,18 @@ const nativeDefaultAvatarPath = "/np/resource/basic/ps3-avatar.png"
 func nativeStockAvatarURL(id int32) string {
 	// These stock IDs were verified against the Sony CDN. Gaps between
 	// catalog ranges do not resolve to stock images.
-	if id >= 1 && id <= 40 || id >= 2000 && id <= 2013 || id >= 2114 && id <= 2119 {
+	switch {
+	case id >= 1 && id <= 40,
+		id >= 2000 && id <= 2013,
+		id >= 2027 && id <= 2029,
+		id == 2031,
+		id >= 2071 && id <= 2082,
+		id >= 2103 && id <= 2105,
+		id >= 2114 && id <= 2119:
 		return fmt.Sprintf("https://static-resource.np.community.playstation.net/avatar_m/WWS_A/A%04d_m.png", id)
+	default:
+		return ""
 	}
-	return ""
 }
 
 func loadNativeDefaultAvatar(path string) (http.HandlerFunc, error) {
