@@ -88,12 +88,11 @@ func (s *NativeTicketSigner) Verify(raw []byte, now time.Time) (TicketIdentity, 
 	return id, nil
 }
 
-// VerifyProfileTicket accepts XMB 4.93's fixed-size self-profile buffer.
-// Bytes after the signed extension are not part of the ticket.
+// VerifyProfileTicket extracts the signed ticket from XMB's profile buffer.
+// Ignore buffer bytes after the signed extension, even when the buffer length varies.
 func (s *NativeTicketSigner) VerifyProfileTicket(raw []byte, now time.Time) (TicketIdentity, error) {
-	const xmbProfileBufferSize = 635
-	if len(raw) == xmbProfileBufferSize && binary.BigEndian.Uint16(raw[ticketEnvelopeSize:]) == 0x3012 {
-		const headerEnd = ticketEnvelopeSize + 4
+	const headerEnd = ticketEnvelopeSize + 4
+	if len(raw) >= headerEnd && len(raw) <= 0x800 && binary.BigEndian.Uint16(raw[ticketEnvelopeSize:]) == 0x3012 {
 		end := headerEnd + int(binary.BigEndian.Uint16(raw[ticketEnvelopeSize+2:]))
 		if end < len(raw) {
 			raw = raw[:end]
