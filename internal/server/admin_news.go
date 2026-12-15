@@ -117,15 +117,17 @@ func (s *server) adminSaveNews(w http.ResponseWriter, r *http.Request) {
 		WHERE s.token_hash=$2 AND s.oauth_client_id IS NULL AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() FOR UPDATE OF s
 	) `
 	args := []any{actor, auth.TokenHash(bearer(r)), title, body, image, state == "published"}
-	query := authorized + `INSERT INTO whats_new_news (title,body,image_png,published_at,updated_by)
+	query := strings.TrimSpace(authorized) + `, saved AS (INSERT INTO whats_new_news (title,body,image_png,published_at,updated_by)
 		SELECT $3,$4,$5,CASE WHEN $6 THEN now() END,user_id FROM authorized RETURNING id`
 	if id != 0 {
-		query = authorized + `UPDATE whats_new_news SET title=$3,body=$4,image_png=COALESCE($5,image_png),
+		query = strings.TrimSpace(authorized) + `, saved AS (UPDATE whats_new_news SET title=$3,body=$4,image_png=COALESCE($5,image_png),
 			published_at=CASE WHEN $6 THEN COALESCE(published_at,now()) END,updated_at=now(),updated_by=user_id
 			FROM authorized WHERE id=$7 RETURNING id`
 		args = append(args, id)
 	}
 	var savedID int32
+	query += `), audited AS (INSERT INTO admin_audit(actor_id,action,reason)
+		SELECT $1,'news.save','News '||id::text||': '||$3 FROM saved) SELECT id FROM saved`
 	err = s.db.QueryRow(r.Context(), query, args...).Scan(&savedID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "news missing or session expired")

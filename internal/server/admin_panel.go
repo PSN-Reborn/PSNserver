@@ -258,8 +258,11 @@ func (s *server) adminReviewReport(w http.ResponseWriter, r *http.Request) {
 	), authorized AS MATERIALIZED (
 		SELECT s.user_id FROM sessions s JOIN administrator a ON a.id=s.user_id
 		WHERE s.token_hash=$3 AND s.oauth_client_id IS NULL AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() FOR UPDATE OF s
-	) UPDATE native_message_reports r SET reviewed_at=now(), reviewer_id=a.user_id, decision=$4, review_note=$5
-	FROM authorized a WHERE r.message_id=$1 AND r.reviewed_at IS NULL`,
+	), changed AS (
+	UPDATE native_message_reports r SET reviewed_at=now(), reviewer_id=a.user_id, decision=$4, review_note=$5
+	FROM authorized a WHERE r.message_id=$1 AND r.reviewed_at IS NULL RETURNING r.message_id
+	) INSERT INTO admin_audit(actor_id,action,reason)
+	SELECT $2,'report.review','Message '||message_id::text||': '||$4||' / '||$5 FROM changed`,
 		messageID, actor, auth.TokenHash(bearer(r)), request.Decision, request.Note)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "could not save review")
