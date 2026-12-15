@@ -120,7 +120,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 		})
 		for _, route := range []string{"get_multi_user_info_privacy", "get_title_list_privacy", "get_modified_title_privacy", "get_latest_trophies_privacy"} {
 			mux.HandleFunc("POST /trophy/sec/"+route, func(w http.ResponseWriter, r *http.Request) {
-				s.nativeTrophyRead(w, r, signer, route == "get_multi_user_info_privacy")
+				s.nativeTrophyRead(w, r, signer, route)
 			})
 		}
 		for operation, element := range map[string]string{"update_ptl": "userplaytime", "update_ci": "consoleinfo", "update_mi": "mediainfo"} {

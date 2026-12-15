@@ -64,18 +64,20 @@ func loadNativeDefaultAvatar(path string) (http.HandlerFunc, error) {
 }
 
 type nativeXMLRequest struct {
-	XMLName   xml.Name
-	Ticket    string                `xml:"ticket"`
-	JID       string                `xml:"jid"`
-	OnlineID  string                `xml:"online-id"`
-	Trophies  []nativeTrophySet     `xml:"list>info"`
-	Reports   []nativeMessageReport `xml:"report"`
-	About     *string               `xml:"aboutme"`
-	Language1 *string               `xml:"language1"`
-	Language2 *string               `xml:"language2"`
-	Language3 *string               `xml:"language3"`
-	CardColor *string               `xml:"ucbgp"`
-	Avatar    struct {
+	XMLName     xml.Name
+	Ticket      string                `xml:"ticket"`
+	JID         string                `xml:"jid"`
+	OnlineID    string                `xml:"online-id"`
+	Trophies    []nativeTrophySet     `xml:"list>info"`
+	TrophyStart int                   `xml:"start"`
+	TrophyMax   int                   `xml:"max"`
+	Reports     []nativeMessageReport `xml:"report"`
+	About       *string               `xml:"aboutme"`
+	Language1   *string               `xml:"language1"`
+	Language2   *string               `xml:"language2"`
+	Language3   *string               `xml:"language3"`
+	CardColor   *string               `xml:"ucbgp"`
+	Avatar      struct {
 		ID *string `xml:"id,attr"`
 	} `xml:"avatar"`
 }

@@ -649,6 +649,16 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if summary.Code != 200 || !strings.Contains(summary.Body.String(), "<point>15</point>") {
 			t.Fatalf("native trophy summary: %d %s", summary.Code, summary.Body.String())
 		}
+		for _, page := range []struct{ start, want string }{
+			{"1", `<list><info npcommid="` + nativeGame + `"><last-updated>`},
+			{"2", `<list></list>`},
+		} {
+			body := `<nptrophy><ticket>` + base64.StdEncoding.EncodeToString(ticket.Body.Bytes()) + `</ticket><start>` + page.start + `</start><max>1</max></nptrophy>`
+			titles := post("/trophy/sec/get_title_list_privacy", "text/xml", body, true)
+			if titles.Code != http.StatusOK || !strings.Contains(titles.Body.String(), page.want) {
+				t.Fatalf("native trophy page starting at %s: %d %s", page.start, titles.Code, titles.Body.String())
+			}
+		}
 		if _, err := pool.Exec(ctx, `UPDATE users SET account_epoch=account_epoch+1 WHERE id=$1`, registered["id"]); err != nil {
 			t.Fatal(err)
 		}
