@@ -79,6 +79,7 @@ func TestScoreModerationHTTP(t *testing.T) {
 		t.Helper()
 		data, _ := json.Marshal(input)
 		r := httptest.NewRequest(method, "/v1/admin/score/entries", bytes.NewReader(data))
+		r.Header.Set("Content-Type", "application/json")
 		if bearer != "" {
 			r.Header.Set("Authorization", "Bearer "+bearer)
 		}
