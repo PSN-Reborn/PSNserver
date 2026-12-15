@@ -78,6 +78,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	mux.HandleFunc("GET /nsx/whatsnew/news/{id}/{revision}/tile.png", s.serveNewsImage)
 	compat.RegisterDiscoveryResources(mux, cfg.TrophyResourceKey, cfg.MatchingResourceKey,
 		cfg.TrophyServiceHost, cfg.MatchingAgentHost, cfg.MatchingAgentPort)
+	compat.RegisterRankingDiscovery(mux, cfg.RankingResourceKey)
 	if cfg.NativeTicketKeyPath != "" {
 		signer, err := compat.LoadNativeTicketSigner(cfg.NativeTicketKeyPath)
 		if err != nil {

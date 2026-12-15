@@ -62,6 +62,31 @@ func TestMinecraftMatchingDiscovery(t *testing.T) {
 	}
 }
 
+func TestRankingDiscovery(t *testing.T) {
+	const path = "/np/resource/title/NPWR05636_00/ranking/NPWR05636_00-ranking.xml"
+	const document = `<?xml version="1.0" encoding="UTF-8"?><ranking status="maintenance" titleid="NPWR05636_00"/>`
+	key := []byte("ranking-test-key-123")
+	mux := http.NewServeMux()
+	RegisterRankingDiscovery(mux, key)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+	if response.Code != http.StatusOK || response.Body.String() != string(signResource([]byte(document), key)) {
+		t.Fatalf("ranking discovery: HTTP %d %q", response.Code, response.Body.String())
+	}
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, strings.Replace(path, "00-ranking.xml", "01-ranking.xml", 1), nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("mismatched ranking resource: HTTP %d", response.Code)
+	}
+	mux = http.NewServeMux()
+	RegisterRankingDiscovery(mux, nil)
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ranking without key: HTTP %d", response.Code)
+	}
+}
+
 func TestXMBResources(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterXMBResources(mux)
