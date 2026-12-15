@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +12,57 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+func (s *server) adminScoreEntries(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.panelAdmin(w, r); !ok {
+		return
+	}
+	if s.cfg.AdminScoreDatabaseURL == "" {
+		writeError(w, 503, "score moderation is not configured")
+		return
+	}
+	offset := 0
+	if value := r.URL.Query().Get("offset"); value != "" {
+		var err error
+		offset, err = strconv.Atoi(value)
+		if err != nil || offset < 0 || offset > 1000000 {
+			writeError(w, 400, "invalid offset")
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, s.cfg.AdminScoreDatabaseURL)
+	if err != nil {
+		writeError(w, 503, "score reader unavailable")
+		return
+	}
+	defer conn.Close(context.Background())
+	rows, err := conn.Query(ctx, `SELECT json_build_object('title',title_key,'board',board_id,'account',account,'sub',sub,'score',score::text,'updated',updated,'display_name',display_name) FROM public.entries ORDER BY title_key,board_id,account,sub LIMIT 51 OFFSET $1`, offset)
+	if err != nil {
+		writeError(w, 503, "score reader unavailable")
+		return
+	}
+	defer rows.Close()
+	items := []json.RawMessage{}
+	for rows.Next() {
+		var item json.RawMessage
+		if err = rows.Scan(&item); err != nil {
+			writeError(w, 503, "score reader unavailable")
+			return
+		}
+		items = append(items, item)
+	}
+	if rows.Err() != nil {
+		writeError(w, 503, "score reader unavailable")
+		return
+	}
+	hasMore := len(items) > 50
+	if hasMore {
+		items = items[:50]
+	}
+	writeJSON(w, 200, map[string]any{"items": items, "has_more": hasMore, "offset": offset})
+}
 
 // Score deletion and its authoritative audit commit in the same Score DB
 // transaction. The main DB transaction holds administrator/session locks until

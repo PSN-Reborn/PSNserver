@@ -46,9 +46,11 @@ The expected score and timestamp prevent deleting a newer submission. Install
 Its security-definer function deletes exactly one composite key and writes the
 authoritative `score_moderation_audit` in the same transaction. No direct delete
 or audit mutation privileges should be granted to the admin connection role.
-An uncertain response requires checking that audit before retrying. Deployment,
-full-key reader, moderation UI and successful HTTP integration acceptance remain
-pending; existing leaderboard responses do not expose the required `sub` key.
+An uncertain response requires checking that audit before retrying.
+`GET /v1/admin/score/entries?offset=0` returns up to 50 rows with the full key,
+decimal-string score and original timestamp, without opaque game payloads.
+The leaderboards section has a separate moderation form using this reader.
+Deployment and successful HTTP integration acceptance remain pending.
 
 The optional `deploy/registry-client.py` connects to a group-restricted systemd
 socket (`psnreborn-registry.socket`). Its per-connection service calls the fixed

@@ -262,6 +262,38 @@ async function load() {
         const data = await api("/v1/admin/leaderboards");
         if (version !== loadVersion) return;
         byId("results").replaceChildren();
+        const moderation=node("article","");
+        moderation.append(node("h2","Модерация отдельных результатов"));
+        const openModeration=node("button","Загрузить записи для модерации");
+        const records=node("div","");moderation.append(openModeration,records);byId("results").append(moderation);
+        async function showModeration(offset=0){
+            openModeration.disabled=true;
+            try {
+                const response=await api(`/v1/admin/score/entries?offset=${offset}`);
+                if(version!==loadVersion)return;
+                records.replaceChildren();
+                for(const entry of response.items){
+                    const form=node("form","");
+                    form.append(node("p",`${entry.title} / ${entry.board} · ${entry.display_name || entry.account} · sub ${entry.sub} · ${entry.score}`));
+                    control(form,"reason","Причина удаления");
+                    const remove=node("button","Удалить результат");remove.type="submit";form.append(remove);
+                    form.addEventListener("submit",run(async()=>{
+                        if(!confirm("Удалить этот результат без возможности восстановления? Причина и прежний результат сохранятся в аудите."))return;
+                        remove.disabled=true;
+                        try {
+                            const result=await api("/v1/admin/score/delete","POST",{title:entry.title,board:entry.board,account:entry.account,sub:entry.sub,score:entry.score,updated:entry.updated,reason:form.elements.reason.value});
+                            await showModeration(offset);notice.textContent=`Результат удалён. Аудит Score №${result.audit_id}.`;
+                        }finally{remove.disabled=false;}
+                    }));records.append(form);
+                }
+                if(!response.items.length)records.append(node("p","Записей нет."));
+                const prev=node("button","Предыдущие записи"),next=node("button","Следующие записи");
+                prev.disabled=offset===0;next.disabled=!response.has_more;
+                prev.addEventListener("click",run(()=>showModeration(Math.max(0,offset-50))));next.addEventListener("click",run(()=>showModeration(offset+50)));
+                records.append(prev,next);
+            }finally{openModeration.disabled=false;}
+        }
+        openModeration.addEventListener("click",run(()=>showModeration()));
         for (const board of data.boards || []) {
             const card = node("article", "");
             card.append(node("h2", board.name || board.id), node("code", board.id));
