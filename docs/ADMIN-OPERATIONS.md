@@ -45,6 +45,13 @@ cancellation. A failed rollback blocks further changes. This coordinator is not
 yet wired to administrative endpoints or real backend adapters; persistent crash
 recovery and audit-backed application remain required before production use.
 
+Migration `026_game_registry_apply.sql` adds a persistent application journal,
+one-pending-operation constraint, and atomic audit entries through DatabaseJournal.
+The coordinator can restore pending operations on startup, including a crash after
+Discovery publication but before completion was recorded. Startup recovery is not
+yet wired into the server. PostgreSQL integration coverage runs under the existing
+CI database environment; local runs without `PSN_DATABASE_URL` skip that test.
+
 - Registry editing needs coordinated backend reloads. Maintenance switches are
   implemented per title and service: they change signed Discovery immediately
   and persist across restarts, without terminating existing matches.
