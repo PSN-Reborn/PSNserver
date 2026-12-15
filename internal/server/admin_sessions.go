@@ -52,9 +52,9 @@ func (s *server) adminRevokeSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "session revocation unavailable")
 		return
 	}
-	var allowed bool
-	err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1 AND u.administrator AND u.status='active' AND s.token_hash=$2 AND s.oauth_client_id IS NULL AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp())`, actor, auth.TokenHash(bearer(r))).Scan(&allowed)
-	if err != nil || !allowed {
+	var sessionID string
+	err = tx.QueryRow(r.Context(), `SELECT s.id FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1 AND u.administrator AND u.status='active' AND s.token_hash=$2 AND s.oauth_client_id IS NULL AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() FOR UPDATE OF s`, actor, auth.TokenHash(bearer(r))).Scan(&sessionID)
+	if err != nil {
 		writeError(w, 403, "administrator session required")
 		return
 	}
