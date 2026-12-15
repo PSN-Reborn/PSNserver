@@ -75,6 +75,16 @@ func Load() (Config, error) {
 	if net.ParseIP(c.NativeProfileHost) != nil || !validDNSName(c.NativeProfileHost) {
 		return Config{}, errors.New("PSN_NATIVE_PROFILE_HOST must be a DNS hostname")
 	}
+	if path := os.Getenv("PSN_GAME_REGISTRY"); path != "" {
+		if os.Getenv("PSN_MATCHING_DISCOVERY_TITLES") != "" || os.Getenv("PSN_RANKING_DISCOVERY_TITLES") != "" {
+			return Config{}, errors.New("PSN_GAME_REGISTRY cannot be combined with discovery title overrides")
+		}
+		registry, err := LoadGameRegistry(path)
+		if err != nil {
+			return Config{}, err
+		}
+		c.MatchingTitles, c.RankingTitles = registry.DiscoveryTitles()
+	}
 	if c.TrophyServiceHost != "" && (net.ParseIP(c.TrophyServiceHost) != nil || !validDNSName(c.TrophyServiceHost)) {
 		return Config{}, errors.New("PSN_TROPHY_SERVICE_HOST must be a DNS hostname")
 	}

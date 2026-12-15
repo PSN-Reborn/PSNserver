@@ -1,7 +1,7 @@
 name: Build
 on:
   push:
-    branches: [main]
+    branches: [main, shared-game-discovery]
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +34,15 @@ jobs:
         env:
           GOOS: ${{ matrix.os }}
           GOARCH: ${{ matrix.arch }}
+      - run: go build -trimpath -ldflags='-s -w' -o dist/psngames${{ matrix.suffix }} ./cmd/psngames
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+      - name: Record source and binary checksums
+        run: |
+          printf '%s\n' "$GITHUB_SHA" > dist/COMMIT.txt
+          cd dist
+          sha256sum psnserver* psnctl* psngames* > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: psnserver-${{ matrix.os }}-${{ matrix.arch }}
