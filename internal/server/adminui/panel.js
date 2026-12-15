@@ -9,6 +9,7 @@ let query = "";
 let loadVersion = 0;
 let newsID = null;
 let monitorSession;
+let playersTimer;
 const formatDate = (value) => value ? new Date(value).toLocaleString("ru-RU") : "нет данных";
 
 async function api(path, method = "GET", body) {
@@ -32,6 +33,7 @@ function signOut() {
     token = "";
     loadVersion++;
     stopMonitor();
+    clearTimeout(playersTimer);
     byId("results").replaceChildren();
     byId("client-secret").textContent = "";
     editNews();
@@ -56,6 +58,15 @@ function node(tag, text) {
     const element = document.createElement(tag);
     element.textContent = text;
     return element;
+}
+
+function showPlayerPresence(element, player) {
+    if (player.online) {
+        element.textContent = player.game ? `В игре: ${player.game}` : "В сети";
+    } else {
+        element.textContent = player.last_online_at ? `Не в сети · ${formatDate(player.last_online_at)}` : "Не в сети";
+    }
+    element.className = player.online ? "player-online" : "player-meta";
 }
 
 function control(form, name, label, options) {
@@ -115,8 +126,9 @@ function render(item) {
                 avatar.append(image);
             }
             const profile = node("div", "");
-            const presence = node("p", item.online ? (item.game ? `В игре: ${item.game}` : "В сети") : `Не в сети · ${formatDate(item.last_online_at)}`);
-            presence.className = item.online ? "player-online" : "player-meta";
+            const presence = node("p", "");
+            presence.dataset.playerPresence = item.id;
+            showPlayerPresence(presence, item);
             profile.append(node("h2", item.online_id), node("p", item.display_name), presence);
             header.append(avatar, profile);
             const status = {active: "Активен", suspended: "Приостановлен", banned: "Заблокирован"};
@@ -178,14 +190,36 @@ function render(item) {
 }
 
 async function load() {
+    clearTimeout(playersTimer);
     const version = ++loadVersion;
     const params = new URLSearchParams({page, q: query});
-    const data = await api(`/v1/admin/panel/${section}?${params}`);
+    const path = `/v1/admin/panel/${section}?${params}`;
+    const data = await api(path);
     if (version !== loadVersion) return;
     byId("results").replaceChildren(...(data.items.length ? data.items.map(render) : [node("p", "Нет записей.")]));
     byId("prev").disabled = page === 0;
     byId("next").disabled = !data.has_more;
     byId("page").textContent = `Страница ${page + 1}`;
+    if (section === "users") schedulePlayerRefresh(path, version);
+}
+
+function schedulePlayerRefresh(path, version) {
+    playersTimer = setTimeout(async () => {
+        try {
+            if (document.hidden) return;
+            const {items} = await api(path);
+            if (version !== loadVersion) return;
+            const players = new Map(items.map((player) => [player.id, player]));
+            for (const element of byId("results").querySelectorAll("[data-player-presence]")) {
+                const player = players.get(element.dataset.playerPresence);
+                if (player) showPlayerPresence(element, player);
+            }
+        } catch {
+            // Keep the last visible status during a temporary connection failure.
+        } finally {
+            if (version === loadVersion && section === "users" && token) schedulePlayerRefresh(path, version);
+        }
+    }, 5000);
 }
 
 async function openSection(value, filter = "") {
