@@ -36,6 +36,7 @@ type Config struct {
 	MatchingAgentPort     uint16
 	RankingResourceKey    []byte
 	RankingServiceHost    string
+	GameAccountSocket     string
 	ReportResourceKey     []byte
 }
 
@@ -56,6 +57,7 @@ func Load() (Config, error) {
 		NativeAvatarPath:    os.Getenv("PSN_NATIVE_AVATAR_PATH"),
 		TrophyServiceHost:   os.Getenv("PSN_TROPHY_SERVICE_HOST"),
 		RankingServiceHost:  os.Getenv("PSN_RANKING_SERVICE_HOST"),
+		GameAccountSocket:   os.Getenv("PSN_GAME_ACCOUNT_SOCKET"),
 	}
 	if net.ParseIP(c.NativeProfileHost) != nil || !validDNSName(c.NativeProfileHost) {
 		return Config{}, errors.New("PSN_NATIVE_PROFILE_HOST must be a DNS hostname")
@@ -107,6 +109,9 @@ func Load() (Config, error) {
 	}
 	if c.NativeXMPPAddr != "" && c.NativeTicketKeyPath == "" {
 		return Config{}, errors.New("PSN_NATIVE_XMPP_ADDR requires PSN_NATIVE_TICKET_KEY")
+	}
+	if c.GameAccountSocket != "" && (c.NativeTicketKeyPath == "" || !strings.HasPrefix(c.GameAccountSocket, "/")) {
+		return Config{}, errors.New("PSN_GAME_ACCOUNT_SOCKET requires an absolute Unix socket path and PSN_NATIVE_TICKET_KEY")
 	}
 	if c.SMTPAddress != "" {
 		host, port, err := net.SplitHostPort(c.SMTPAddress)

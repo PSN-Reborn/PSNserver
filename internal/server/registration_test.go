@@ -119,4 +119,41 @@ func TestNativeRegistrationCreatesAccountAtConfirm(t *testing.T) {
 	if err != nil || displayName != "Test Player" {
 		t.Fatalf("profile was not created with the account: %v", err)
 	}
+
+	form := url.Values{
+		"type": {"0"}, "serviceid": {"NPWR05636_00"}, "consoleid": {strings.Repeat("00", 32)},
+		"loginid": {email}, "password": {password},
+	}
+	nav := httptest.NewRequest(http.MethodPost, "https://example.test/nav/auth", strings.NewReader(form.Encode()))
+	nav.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	issued := httptest.NewRecorder()
+	mux.ServeHTTP(issued, nav)
+	if issued.Code != http.StatusOK || issued.Header().Get("X-I-5-Status") != "OK" {
+		t.Fatalf("NAV ticket issuance: HTTP %d, status %q", issued.Code, issued.Header().Get("X-I-5-Status"))
+	}
+	accounts := NewGameAccounts(pool, signer)
+	request := func(method, path string, body []byte, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		response := httptest.NewRecorder()
+		accounts.ServeHTTP(response, httptest.NewRequest(method, path, bytes.NewReader(body)))
+		if response.Code != status {
+			t.Fatalf("%s %s: HTTP %d, want %d", method, path, response.Code, status)
+		}
+		return response
+	}
+	ticket := issued.Body.Bytes()
+	verified := request(http.MethodPost, "/ticket", ticket, http.StatusOK)
+	for _, path := range []string{"/account/" + identity.AccountID, "/online/" + strings.ToLower(onlineID)} {
+		lookup := request(http.MethodGet, path, nil, http.StatusOK)
+		if lookup.Body.String() != verified.Body.String() {
+			t.Fatal("ticket and account lookup returned different identities")
+		}
+	}
+	tampered := bytes.Clone(ticket)
+	tampered[len(tampered)-1] ^= 1
+	request(http.MethodPost, "/ticket", tampered, http.StatusUnauthorized)
+	if _, err := pool.Exec(ctx, `UPDATE users SET account_epoch=account_epoch+1 WHERE id=$1`, identity.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodPost, "/ticket", ticket, http.StatusUnauthorized)
 }

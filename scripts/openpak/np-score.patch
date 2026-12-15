@@ -1,0 +1,78 @@
+diff --git a/main.go b/main.go
+index 449e48d..a308399 100644
+--- a/main.go
++++ b/main.go
+@@ -10,7 +10,6 @@ import (
+ 	"net/http"
+ 	"openpak/np-common/coreclient"
+ 	"openpak/np-common/nphttp"
+-	"openpak/np-common/ticket"
+ 	"os"
+ 	"os/signal"
+ 	"syscall"
+@@ -30,9 +29,6 @@ func run() error {
+ 	if lbAddr == "" || lbKey == "" {
+ 		return fmt.Errorf("NP_LEADERBOARDS_ADDR and NP_LEADERBOARDS_KEY must be set")
+ 	}
+-	if len(os.Getenv("NP_CORE_KEY")) < 32 {
+-		return fmt.Errorf("NP_CORE_KEY must be at least 32 bytes")
+-	}
+ 	resourceKey, err := os.ReadFile(os.Getenv("NP_RANKING_RESOURCE_KEY"))
+ 	if err != nil || len(resourceKey) != 20 {
+ 		return fmt.Errorf("NP_RANKING_RESOURCE_KEY must name a 20-byte key file")
+@@ -54,16 +50,12 @@ func run() error {
+ 		return err
+ 	}
+ 	defer lbConn.Close()
+-	core, err := coreclient.Dial(nphttp.Env("NP_CORE_ADDR", "localhost:7000"), os.Getenv("NP_CORE_KEY"))
++	core, err := coreclient.DialReborn(os.Getenv("PSN_GAME_ACCOUNT_SOCKET"))
+ 	if err != nil {
+ 		return err
+ 	}
+ 	defer core.Close()
+-	signer, err := ticket.Load(os.Getenv("NP_TICKET_KEY"))
+-	if err != nil {
+-		return err
+-	}
+-	svc := &Service{Core: core, Tickets: signer, LB: lb, ResourceKey: resourceKey, Titles: titles,
++	svc := &Service{Core: core, LB: lb, ResourceKey: resourceKey, Titles: titles,
+ 		RecordFQDN: nphttp.Env("NP_RANKING_RECORD_FQDN", "ranking-record.np.community.playstation.net"),
+ 		ViewFQDN:   nphttp.Env("NP_RANKING_VIEW_FQDN", "ranking-view.np.community.playstation.net"), Log: log}
+ 	log.Info("score titles loaded", "count", len(titles))
+@@ -90,5 +82,5 @@ func run() error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	return nphttp.Run(ctx, mux, nphttp.Env("NP_HTTP_ADDR", ":8533"), os.Getenv("NP_TLS_ADDR"), front)
++	return nphttp.Run(ctx, mux, nphttp.Env("NP_HTTP_ADDR", "127.0.0.1:8533"), os.Getenv("NP_TLS_ADDR"), front)
+ }
+diff --git a/score.go b/score.go
+index 2169264..53ebba1 100644
+--- a/score.go
++++ b/score.go
+@@ -193,10 +193,24 @@ func (s *Service) handle(h func(*call), sec bool) http.HandlerFunc {
+ 			s.reply(c, resultBadRequest, nil, nil)
+ 			return
+ 		}
++		if _, ok := s.Titles[c.req.TitleID]; !ok {
++			s.reply(c, resultNotFound, nil, nil)
++			return
++		}
+ 		if sec {
+ 			raw, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(c.req.Ticket), ""))
+ 			if err == nil {
+-				c.actor, err = ticket.VerifyAccount(r.Context(), s.Core, s.Tickets, raw)
++				if verifier, ok := s.Core.(interface {
++					VerifyGameTicket(context.Context, []byte) (*coreclient.Link, error)
++				}); ok {
++					var account *coreclient.Link
++					account, err = verifier.VerifyGameTicket(r.Context(), raw)
++					if err == nil {
++						c.actor = ticket.Identity{AccountID: account.AccountID, OnlineID: account.OnlineID}
++					}
++				} else {
++					c.actor, err = ticket.VerifyAccount(r.Context(), s.Core, s.Tickets, raw)
++				}
+ 			}
+ 			if err != nil {
+ 				s.reply(c, resultBadTicket, nil, nil)
