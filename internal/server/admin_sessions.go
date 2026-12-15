@@ -81,15 +81,20 @@ func (s *server) adminRevokeSessions(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *server) restoreExpiredSuspensions(ctx context.Context) error {
+	_, err := s.db.Exec(ctx, `WITH restored AS (
+		UPDATE users SET status='active',suspended_until=NULL,account_epoch=account_epoch+1
+		WHERE status='suspended' AND suspended_until<=clock_timestamp() RETURNING id
+	) INSERT INTO admin_audit(target_id,action,reason) SELECT id,'account.expired','Timed suspension expired' FROM restored`)
+	return err
+}
+
 func (s *server) expireSuspensions(ctx context.Context) {
 	timer := time.NewTicker(15 * time.Second)
 	defer timer.Stop()
 	for {
 		check, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_, err := s.db.Exec(check, `WITH restored AS (
-			UPDATE users SET status='active',suspended_until=NULL,account_epoch=account_epoch+1
-			WHERE status='suspended' AND suspended_until<=clock_timestamp() RETURNING id
-		) INSERT INTO admin_audit(target_id,action,reason) SELECT id,'account.expired','Timed suspension expired' FROM restored`)
+		err := s.restoreExpiredSuspensions(check)
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			s.logger.Error("timed suspension expiry failed")

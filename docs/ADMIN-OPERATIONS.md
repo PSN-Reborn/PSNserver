@@ -41,9 +41,17 @@ in-game counts, and HTTP 4xx/5xx counters since process startup.
 - Registry editing needs coordinated backend reloads. Maintenance switches are
   implemented per title and service: they change signed Discovery immediately
   and persist across restarts, without terminating existing matches.
-- Extend the audit beyond account status changes to all administrative writes.
-- Add per-service error aggregates and independent service probes.
+- Score moderation still requires an audited backend mutation contract.
+- OAuth creation/deletion, report reviews and news writes now have atomic audit
+  entries. Account cards link to filtered action history and show suspension expiry.
+- Diagnostics include the latest 100 HTTP errors (route patterns only) and explicit
+  TCP checks of configured XMPP, Matching2 and Ranking routes. TCP success is not
+  a TLS or application-protocol health result.
 - Complete browser visual checks and live authenticated acceptance before deploy.
+
+Fixture-only browser checks cover all 11 sections at 1440 and 390 px, including
+leaderboard rows, navigation, JavaScript errors and horizontal overflow. These
+checks do not establish live backend correctness.
 
 UI references: https://linear.app and https://vercel.com/design. Reborn uses its
 own graphite/olive palette and typography, without third-party UI scripts.

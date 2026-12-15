@@ -1182,6 +1182,23 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 		t.Fatalf("expected two audited status changes, got %d: %v", audited, err)
 	}
 	clientPath := "/v1/admin/oauth/clients/managed-" + id
+	timed := map[string]any{"status": "suspended", "reason": "timed test", "until": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}
+	request("PATCH", moderationPath, adminToken, timed, 204)
+	if _, err := pool.Exec(ctx, `UPDATE users SET suspended_until=now()-interval '1 second' WHERE id=$1`, otherAccount["id"]); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&server{db: pool}).restoreExpiredSuspensions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var restored bool
+	if err := pool.QueryRow(ctx, `SELECT status='active' AND suspended_until IS NULL FROM users WHERE id=$1`, otherAccount["id"]).Scan(&restored); err != nil || !restored {
+		t.Fatalf("timed suspension not restored: %v", err)
+	}
+	request("GET", "/v1/profile", targetLogin["access_token"].(string), nil, 401)
+	var expiryAudits int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM admin_audit WHERE target_id=$1 AND action='account.expired'`, otherAccount["id"]).Scan(&expiryAudits); err != nil || expiryAudits != 1 {
+		t.Fatalf("expiry audit count %d: %v", expiryAudits, err)
+	}
 	clientConfig := map[string]any{"name": "Managed Client", "public": false, "redirect_uris": []string{redirect}, "scopes": []string{"profile"}}
 	managed := request("PUT", clientPath, adminToken, clientConfig, 201)
 	if secret, ok := managed["client_secret"].(string); !ok || len(secret) != 43 {
