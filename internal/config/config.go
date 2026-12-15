@@ -43,6 +43,9 @@ type Config struct {
 	RankingTitles               []string
 	AdminRankingURL             string
 	AdminMatchmakingDatabaseURL string
+	GameRegistryPath            string
+	GameRegistryGenerations     string
+	GameRegistryHelper          string
 }
 
 func Load() (Config, error) {
@@ -87,6 +90,7 @@ func Load() (Config, error) {
 		c.AdminRankingURL = strings.TrimRight(c.AdminRankingURL, "/")
 	}
 	if path := os.Getenv("PSN_GAME_REGISTRY"); path != "" {
+		c.GameRegistryPath = path
 		if os.Getenv("PSN_MATCHING_DISCOVERY_TITLES") != "" || os.Getenv("PSN_RANKING_DISCOVERY_TITLES") != "" {
 			return Config{}, errors.New("PSN_GAME_REGISTRY cannot be combined with discovery title overrides")
 		}
@@ -95,6 +99,11 @@ func Load() (Config, error) {
 			return Config{}, err
 		}
 		c.MatchingTitles, c.RankingTitles = registry.DiscoveryTitles()
+	}
+	c.GameRegistryGenerations = os.Getenv("PSN_GAME_REGISTRY_GENERATIONS")
+	c.GameRegistryHelper = os.Getenv("PSN_GAME_REGISTRY_HELPER")
+	if (c.GameRegistryGenerations != "" || c.GameRegistryHelper != "") && (c.GameRegistryPath == "" || c.GameRegistryGenerations == "" || c.GameRegistryHelper == "") {
+		return Config{}, errors.New("registry editing requires registry path, generations directory and helper")
 	}
 	if c.TrophyServiceHost != "" && (net.ParseIP(c.TrophyServiceHost) != nil || !validDNSName(c.TrophyServiceHost)) {
 		return Config{}, errors.New("PSN_TROPHY_SERVICE_HOST must be a DNS hostname")

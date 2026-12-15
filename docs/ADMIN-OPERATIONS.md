@@ -38,6 +38,18 @@ in-game counts, and HTTP 4xx/5xx counters since process startup.
 
 ## Remaining work
 
+Registry API wiring is opt-in with `PSN_GAME_REGISTRY`,
+`PSN_GAME_REGISTRY_GENERATIONS` and `PSN_GAME_REGISTRY_HELPER`. GET/PUT
+`/v1/admin/game-registry` requires an administrator. GET redacts passphrases;
+PUT accepts `expected_generation`, `reason`, and `registry`, retaining existing
+passphrases for existing services when their submitted value is empty. New
+services require credentials. Startup restores pending operations before exposing
+Discovery. The fixed helper example is `deploy/registry-helper.py`; it is not yet
+installed or accepted on the VPS. Configure readiness against each actual adapter,
+not only the shared database backend. End-to-end API apply tests and deployment
+permission review remain required. The following coordinator notes describe its
+implementation stages; API wiring now exists but production acceptance is open.
+
 `internal/gameadmin` now provides an in-process generation coordinator: optimistic
 generation checking, backend installation before Discovery publication, reverse
 rollback including the failing backend, and recovery independent of request

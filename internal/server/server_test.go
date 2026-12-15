@@ -1130,6 +1130,10 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	request("GET", "/v1/admin/panel/sessions", adminToken, nil, 403)
 	request("GET", "/v1/admin/rooms", "", nil, 401)
 	request("GET", "/v1/admin/rooms", adminToken, nil, 403)
+	request("GET", "/v1/admin/game-registry", "", nil, 401)
+	request("GET", "/v1/admin/game-registry", adminToken, nil, 403)
+	request("PUT", "/v1/admin/game-registry", "", map[string]any{}, 401)
+	request("PUT", "/v1/admin/game-registry", adminToken, map[string]any{}, 403)
 	request("GET", "/v1/admin/service-probes", "", nil, 401)
 	request("GET", "/v1/admin/service-probes", adminToken, nil, 403)
 	maintenancePath := "/v1/admin/games/NPWR05636_00/maintenance"
@@ -1145,6 +1149,7 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 		t.Fatal(err)
 	}
 	hostMetrics := request("GET", "/v1/admin/metrics", adminToken, nil, 200)
+	request("GET", "/v1/admin/game-registry", adminToken, nil, 503)
 	request("GET", "/v1/admin/panel/sessions", adminToken, nil, 200)
 	operations := request("GET", "/v1/admin/operations", adminToken, nil, 200)
 	if operations["database"] != "reachable" || operations["games"] == nil || operations["build"] == nil {

@@ -41,6 +41,7 @@ type server struct {
 	mail             mailer.SMTP
 	recoveryRequests chan string
 	requestMetrics   requestMetrics
+	registryAdmin    *registryAdministration
 }
 type registerRequest struct {
 	OnlineID    string `json:"online_id"`
@@ -68,6 +69,9 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 		return nil, err
 	}
 	s := &server{db: db, cfg: cfg, logger: logger, passwordSlots: make(chan struct{}, 2), dummyHash: dummyHash, hub: realtime.NewHub(), nativeEvents: realtime.NewHub(), shutdown: shutdown, socketSlots: make(chan struct{}, 256), mail: mailer.SMTP{Address: cfg.SMTPAddress, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.SMTPFrom}}
+	if err := s.initRegistryAdministration(shutdown); err != nil {
+		return nil, err
+	}
 	go s.expireSuspensions(shutdown)
 	if s.mail.Address != "" {
 		s.recoveryRequests = make(chan string, 64)
@@ -78,9 +82,15 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	mux.HandleFunc("GET /nsx/whatsnew/news/{id}", s.serveNews)
 	mux.HandleFunc("GET /nsx/whatsnew/news/{id}/image", s.serveNewsImage)
 	mux.HandleFunc("GET /nsx/whatsnew/news/{id}/{revision}/tile.png", s.serveNewsImage)
-	compat.RegisterDiscoveryResourcesWithPolicy(mux, cfg.TrophyResourceKey, cfg.MatchingResourceKey,
-		cfg.TrophyServiceHost, cfg.MatchingAgentHost, cfg.MatchingAgentPort, s.gameAvailable("matching"), cfg.MatchingTitles...)
-	compat.RegisterRankingDiscoveryWithPolicy(mux, cfg.RankingServiceHost, cfg.RankingResourceKey, s.gameAvailable("ranking"), cfg.RankingTitles...)
+	if s.registryAdmin != nil {
+		for _, path := range []string{"GET /np/resource/trophy/trophy-status.xml", "GET /np/resource/report/report-status.xml", "GET /np/resource/title/{title}/matching/{resource}", "GET /np/resource/title/{title}/ranking/{resource}"} {
+			mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { s.registryAdmin.discovery.Load().ServeHTTP(w, r) })
+		}
+	} else {
+		compat.RegisterDiscoveryResourcesWithPolicy(mux, cfg.TrophyResourceKey, cfg.MatchingResourceKey,
+			cfg.TrophyServiceHost, cfg.MatchingAgentHost, cfg.MatchingAgentPort, s.gameAvailable("matching"), cfg.MatchingTitles...)
+		compat.RegisterRankingDiscoveryWithPolicy(mux, cfg.RankingServiceHost, cfg.RankingResourceKey, s.gameAvailable("ranking"), cfg.RankingTitles...)
+	}
 	if cfg.NativeTicketKeyPath != "" {
 		signer, err := compat.LoadNativeTicketSigner(cfg.NativeTicketKeyPath)
 		if err != nil {

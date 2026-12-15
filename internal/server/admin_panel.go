@@ -26,6 +26,8 @@ func (s *server) registerAdminPanel(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/admin/panel/{section}", s.adminPanelData)
 	mux.HandleFunc("GET /v1/admin/metrics", s.adminMetrics)
 	mux.HandleFunc("GET /v1/admin/operations", s.adminOperations)
+	mux.HandleFunc("GET /v1/admin/game-registry", s.adminReadGameRegistry)
+	mux.HandleFunc("PUT /v1/admin/game-registry", s.adminWriteGameRegistry)
 	mux.HandleFunc("GET /v1/admin/service-probes", s.adminServiceProbes)
 	mux.HandleFunc("GET /v1/admin/leaderboards", s.adminLeaderboards)
 	mux.HandleFunc("GET /v1/admin/rooms", s.adminGameRooms)
