@@ -38,6 +38,15 @@ in-game counts, and HTTP 4xx/5xx counters since process startup.
 
 ## Remaining work
 
+Protocol diagnostics now distinguish XMPP TLS/stream features, signed Score
+board policy, and Matching2 plain keepalive from authenticated gameplay.
+`PSN_ADMIN_MATCHING_PROBE_ADDR` accepts only a literal loopback address and port.
+The deployed adapter currently listens on `127.0.0.1:3478`, not port 3480.
+A live keepalive reply was verified there; no room or authenticated session is
+created. XMPP uses system CA roots and hostname verification. Score probes the
+configured HTTPS host, verifies HMAC, and requires a configured registry board.
+These probes do not establish successful login, persisted scores, or matchmaking.
+
 Score moderation foundation: `POST /v1/admin/score/delete` requires a live admin
 session and `PSN_ADMIN_SCORE_DATABASE_URL`. Input includes `title`, `board`,
 `account`, `sub`, decimal-string `score`, RFC3339 `updated`, and nonempty `reason`.

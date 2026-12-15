@@ -138,5 +138,8 @@ func (s *server) adminServiceProbes(w http.ResponseWriter, r *http.Request) {
 	scoreCtx, scoreCancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer scoreCancel()
 	protocolChecks["Score"] = s.probeScore(scoreCtx)
+	matchingCtx, matchingCancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer matchingCancel()
+	protocolChecks["Matching2"] = probeMatching(matchingCtx, s.cfg.AdminMatchingProbeAddr)
 	writeJSON(w, 200, map[string]any{"checks": checks, "application_checks": applicationChecks, "protocol_checks": protocolChecks, "sampled_at": time.Now().UTC(), "scope": "XMPP TLS and stream features only; game authentication and gameplay not validated"})
 }

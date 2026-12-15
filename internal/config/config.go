@@ -42,6 +42,7 @@ type Config struct {
 	MatchingTitles              []string
 	RankingTitles               []string
 	AdminRankingURL             string
+	AdminMatchingProbeAddr      string
 	AdminScoreDatabaseURL       string
 	AdminMatchmakingDatabaseURL string
 	GameRegistryPath            string
@@ -68,6 +69,7 @@ func Load() (Config, error) {
 		RankingServiceHost:          os.Getenv("PSN_RANKING_SERVICE_HOST"),
 		GameAccountSocket:           os.Getenv("PSN_GAME_ACCOUNT_SOCKET"),
 		AdminRankingURL:             os.Getenv("PSN_ADMIN_RANKING_URL"),
+		AdminMatchingProbeAddr:      os.Getenv("PSN_ADMIN_MATCHING_PROBE_ADDR"),
 		AdminScoreDatabaseURL:       os.Getenv("PSN_ADMIN_SCORE_DATABASE_URL"),
 		AdminMatchmakingDatabaseURL: os.Getenv("PSN_ADMIN_MATCHMAKING_DATABASE_URL"),
 	}
