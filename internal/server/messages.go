@@ -61,7 +61,12 @@ func (s *server) sendMessage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) storeMessage(ctx context.Context, sender, recipient, clientID, body string, epoch *int64) (message, bool, error) {
+	return s.storeMessageWithInvite(ctx, sender, recipient, clientID, body, epoch, nil)
+}
+
+func (s *server) storeMessageWithInvite(ctx context.Context, sender, recipient, clientID, body string, epoch *int64, invite *string) (message, bool, error) {
 	var stored message
+	var storedInvite *string
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return stored, false, err
@@ -90,15 +95,15 @@ func (s *server) storeMessage(ctx context.Context, sender, recipient, clientID, 
 	if !allowed {
 		return stored, false, errMessageForbidden
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO messages(sender_id,recipient_id,client_message_id,body) VALUES($1,$2,$3,$4) ON CONFLICT(sender_id,client_message_id) DO NOTHING RETURNING id,sender_id,recipient_id,client_message_id,body,created_at,read_at`, sender, recipient, clientID, body).Scan(&stored.ID, &stored.SenderID, &stored.RecipientID, &stored.ClientMessageID, &stored.Body, &stored.CreatedAt, &stored.ReadAt)
+	err = tx.QueryRow(ctx, `INSERT INTO messages(sender_id,recipient_id,client_message_id,body,native_invite) VALUES($1,$2,$3,$4,$5) ON CONFLICT(sender_id,client_message_id) DO NOTHING RETURNING id,sender_id,recipient_id,client_message_id,body,created_at,read_at,native_invite`, sender, recipient, clientID, body, invite).Scan(&stored.ID, &stored.SenderID, &stored.RecipientID, &stored.ClientMessageID, &stored.Body, &stored.CreatedAt, &stored.ReadAt, &storedInvite)
 	created := err == nil
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = tx.QueryRow(ctx, `SELECT id,sender_id,recipient_id,client_message_id,body,created_at,read_at FROM messages WHERE sender_id=$1 AND client_message_id=$2`, sender, clientID).Scan(&stored.ID, &stored.SenderID, &stored.RecipientID, &stored.ClientMessageID, &stored.Body, &stored.CreatedAt, &stored.ReadAt)
+		err = tx.QueryRow(ctx, `SELECT id,sender_id,recipient_id,client_message_id,body,created_at,read_at,native_invite FROM messages WHERE sender_id=$1 AND client_message_id=$2`, sender, clientID).Scan(&stored.ID, &stored.SenderID, &stored.RecipientID, &stored.ClientMessageID, &stored.Body, &stored.CreatedAt, &stored.ReadAt, &storedInvite)
 	}
 	if err != nil {
 		return stored, false, err
 	}
-	if stored.RecipientID != recipient || stored.Body != body {
+	if stored.RecipientID != recipient || stored.Body != body || (storedInvite == nil) != (invite == nil) || (invite != nil && *storedInvite != *invite) {
 		return stored, false, errMessageConflict
 	}
 	if err := tx.Commit(ctx); err != nil {

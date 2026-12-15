@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"encoding/xml"
 	"fmt"
 	"image"
 	"image/png"
@@ -453,6 +454,22 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			var count int
 			if err := pool.QueryRow(ctx, `SELECT count(*) FROM messages WHERE sender_id=$1 AND recipient_id=$2 AND body='Reply'`, registered["id"], friend["id"]).Scan(&count); err != nil || count != 1 {
 				t.Fatalf("native message deduplication: count=%d err=%v", count, err)
+			}
+			attachment := base64.StdEncoding.EncodeToString(make([]byte, 56))
+			inviteXML := `<message type="normal" id="test-invite" to="` + ownerAddress + `"><x xmlns="http://playstation.net/np/rt/content" context="NPWR05636_00"><data>AQID</data><inline type="application/x-ps3-invitedata">` + attachment + `</inline></x></message>`
+			var invite nativeXMPPStanza
+			if err := xml.Unmarshal([]byte(inviteXML), &invite); err != nil {
+				t.Fatal(err)
+			}
+			senderConn := &roomTestConn{}
+			if !s.nativeXMPPMessage(senderConn, invite, friendIdentity) || !s.nativeXMPPMessage(senderConn, invite, friendIdentity) || senderConn.output.Len() != 0 {
+				t.Fatalf("could not submit invitation: %s", senderConn.output.String())
+			}
+			if got := exchange("", `</message>`); !strings.Contains(got, `<message type="normal"`) || !strings.Contains(got, attachment) || !strings.Contains(got, nativeInviteMIME) {
+				t.Fatalf("stored invitation delivery: %s", got)
+			}
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM messages WHERE sender_id=$1 AND recipient_id=$2 AND native_invite IS NOT NULL`, friendIdentity.AccountID, registered["id"]).Scan(&count); err != nil || count != 1 {
+				t.Fatalf("native invitation deduplication: count=%d err=%v", count, err)
 			}
 			privacy := func(kind, id, namespace, content string) string {
 				t.Helper()

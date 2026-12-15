@@ -105,16 +105,18 @@ func (s *server) startNativeXMPP(signer *compat.NativeTicketSigner) error {
 }
 
 type nativeXMPPStanza struct {
-	XMLName    xml.Name
-	ID         string              `xml:"id,attr"`
-	Type       string              `xml:"type,attr"`
-	Mechanism  string              `xml:"mechanism,attr"`
-	Text       string              `xml:",chardata"`
-	To         string              `xml:"to,attr"`
-	Subject    string              `xml:"subject"`
-	Body       string              `xml:"body"`
-	Game       *nativeGamePresence `xml:"http://playstation.net/np/rt/presence x"`
-	RoomInvite *struct {
+	XMLName       xml.Name
+	ID            string               `xml:"id,attr"`
+	Type          string               `xml:"type,attr"`
+	Mechanism     string               `xml:"mechanism,attr"`
+	Text          string               `xml:",chardata"`
+	To            string               `xml:"to,attr"`
+	Subject       string               `xml:"subject"`
+	Body          string               `xml:"body"`
+	Game          *nativeGamePresence  `xml:"http://playstation.net/np/rt/presence x"`
+	InviteContent *nativeInviteContent `xml:"http://playstation.net/np/rt/content x"`
+	InviteKind    *nativeInviteKind    `xml:"http://playstation.net/np/rt/message x"`
+	RoomInvite    *struct {
 		Invite *struct {
 			To string `xml:"to,attr"`
 		} `xml:"http://jabber.org/protocol/muc#user invite"`
@@ -551,9 +553,16 @@ func (s *server) nativeXMPPMessage(conn net.Conn, stanza nativeXMPPStanza, id co
 	}
 	address, _, _ := strings.Cut(stanza.To, "/")
 	target, domain, _ := strings.Cut(address, "@")
+	var invite *string
+	if payload := stanza.invitePayload(); payload != "" {
+		invite = &payload
+	}
 	body := strings.TrimSpace(stanza.Body)
 	if subject := strings.TrimSpace(stanza.Subject); subject != "" {
 		body = strings.TrimSpace(subject + "\n" + body)
+	}
+	if body == "" && invite != nil {
+		body = "Game invitation"
 	}
 	if (stanza.Type != "" && stanza.Type != "chat" && stanza.Type != "normal") || !onlineIDPattern.MatchString(target) || !nativeProfileDomain.MatchString(domain) || body == "" || len(body) > 4096 {
 		return nativeMessageError(conn, stanza.ID, "modify", "bad-request")
@@ -575,19 +584,26 @@ func (s *server) nativeXMPPMessage(conn net.Conn, stanza nativeXMPPStanza, id co
 		}
 		key[6] = key[6]&0x0f | 0x40
 	} else {
-		digest := sha256.Sum256([]byte("psn-reborn-xmpp\x00" + recipient + "\x00" + stanza.ID + "\x00" + body))
+		identity := "psn-reborn-xmpp\x00" + recipient + "\x00" + stanza.ID + "\x00" + body
+		if invite != nil {
+			identity += "\x00" + *invite
+		}
+		digest := sha256.Sum256([]byte(identity))
 		copy(key[:], digest[:])
 		key[6] = key[6]&0x0f | 0x80
 	}
 	key[8] = key[8]&0x3f | 0x80
 	clientID := fmt.Sprintf("%x-%x-%x-%x-%x", key[:4], key[4:6], key[6:8], key[8:10], key[10:])
-	_, _, err = s.storeMessage(ctx, id.AccountID, recipient, clientID, body, &id.Epoch)
+	_, created, err := s.storeMessageWithInvite(ctx, id.AccountID, recipient, clientID, body, &id.Epoch, invite)
 	switch {
 	case errors.Is(err, errMessageForbidden):
 		return nativeMessageError(conn, stanza.ID, "cancel", "not-acceptable")
 	case err != nil:
 		return nativeMessageError(conn, stanza.ID, "wait", "internal-server-error")
 	default:
+		if created && invite != nil {
+			s.logger.Info("native XMPP game invitation stored")
+		}
 		return true
 	}
 }
@@ -698,12 +714,13 @@ func (s *server) nativeFetchMessages(conn net.Conn, id compat.TicketIdentity, se
 	for messageID := range sent {
 		sentIDs = append(sentIDs, messageID)
 	}
-	rows, err := s.db.Query(ctx, `SELECT m.id,u.online_id,m.body,m.created_at
+	rows, err := s.db.Query(ctx, `SELECT m.id,u.online_id,m.body,m.created_at,m.native_invite
 		FROM messages m JOIN users u ON u.id=m.sender_id
 		JOIN users recipient ON recipient.id=m.recipient_id
 		JOIN friendships f ON f.user_id=m.recipient_id AND f.friend_id=m.sender_id
 		WHERE m.recipient_id=$1 AND recipient.status='active' AND recipient.account_epoch=$2
 		AND u.status='active' AND m.created_at > now()-interval '30 days'
+		AND (m.native_invite IS NULL OR m.created_at > now()-interval '15 minutes')
 		AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.blocker_id=$1 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$1))
 		AND NOT (m.id=ANY($3::bigint[]))
 		AND NOT EXISTS (SELECT 1 FROM native_message_delivery d WHERE d.message_id=m.id AND d.confirmed)
@@ -715,10 +732,11 @@ func (s *server) nativeFetchMessages(conn net.Conn, id compat.TicketIdentity, se
 		id           int64
 		sender, body string
 		created      time.Time
+		invite       *string
 	}
 	pending, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pendingMessage, error) {
 		var item pendingMessage
-		err := row.Scan(&item.id, &item.sender, &item.body, &item.created)
+		err := row.Scan(&item.id, &item.sender, &item.body, &item.created, &item.invite)
 		return item, err
 	})
 	if err != nil {
@@ -728,8 +746,13 @@ func (s *server) nativeFetchMessages(conn net.Conn, id compat.TicketIdentity, se
 		messageID := strconv.FormatInt(item.id, 10)
 		stamp := item.created.UTC().Format(time.RFC3339)
 		expiry := item.created.UTC().Add(30 * 24 * time.Hour).Format(time.RFC3339)
+		var kind, invite string
+		if item.invite != nil {
+			kind, invite = ` type="normal"`, *item.invite
+			expiry = item.created.UTC().Add(15 * time.Minute).Format(time.RFC3339)
+		}
 		// VSH 4.93 dispatches an omitted type to the plain-text message callback.
-		if !sendXMPP(conn, `<message from="`+xmppEscape(item.sender)+`@us.np.np.playstation.net/ps3" to="`+xmppEscape(id.OnlineID)+`@us.np.np.playstation.net" id="`+messageID+`"><body>`+xmppEscape(item.body)+`</body><x xmlns="`+xmppStored+`" id="`+messageID+`" stamp="`+stamp+`" expire="`+expiry+`" delay="1"/></message>`) {
+		if !sendXMPP(conn, `<message`+kind+` from="`+xmppEscape(item.sender)+`@us.np.np.playstation.net/ps3" to="`+xmppEscape(id.OnlineID)+`@us.np.np.playstation.net" id="`+messageID+`"><body>`+xmppEscape(item.body)+`</body>`+invite+`<x xmlns="`+xmppStored+`" id="`+messageID+`" stamp="`+stamp+`" expire="`+expiry+`" delay="1"/></message>`) {
 			return false
 		}
 		sent[item.id] = struct{}{}
