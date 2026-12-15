@@ -84,7 +84,7 @@ fi
 	if err = os.WriteFile(source, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{GameRegistryPath: source, GameRegistryHelper: helper, GameRegistryGenerations: filepath.Join(root, "generations"), RankingServiceHost: "ranking.example.invalid", RankingResourceKey: []byte("fixture-key")}
+	cfg := config.Config{GameRegistryPath: source, GameRegistryHelper: helper, GameRegistryGenerations: filepath.Join(root, "generations"), RankingServiceHost: "ranking.example.invalid", RankingResourceKey: bytes.Repeat([]byte{0x42}, 20)}
 	s := &server{db: pool, cfg: cfg}
 	if err = s.initRegistryAdministration(ctx); err != nil {
 		t.Fatal(err)
@@ -157,6 +157,6 @@ fi
 	w := httptest.NewRecorder()
 	restarted.registryAdmin.discovery.Load().ServeHTTP(w, httptest.NewRequest("GET", "/np/resource/title/NPWR05636_00/ranking/NPWR05636_00-ranking.xml", nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `status="alive"`) {
-		t.Fatal("recovered Discovery unavailable")
+		t.Fatalf("recovered Discovery unavailable: status=%d body=%s", w.Code, w.Body.String())
 	}
 }
