@@ -2,7 +2,10 @@ package compat
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha1"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/xml"
 	"image/png"
 	"net/http"
@@ -12,6 +15,52 @@ import (
 	"testing"
 	"time"
 )
+
+func TestMinecraftMatchingDiscovery(t *testing.T) {
+	const prefix = "/np/resource/title/NPWR05636_00/matching/"
+	key := []byte("test-key-not-for-ps3")
+	for _, test := range []struct {
+		name string
+		path string
+		key  []byte
+		host string
+		code int
+		body string
+	}{
+		{"agent", prefix + "NPWR05636_00-matching.xml", key, "agent.example.invalid", 200,
+			`<matching2 status="alive" titleid="NPWR05636_00"><agent-fqdn id="1" status="alive" port="3478">agent.example.invalid</agent-fqdn></matching2>`},
+		{"maintenance", prefix + "NPWR05636_00-matching.xml", key, "", 200,
+			`<matching2 status="maintenance" titleid="NPWR05636_00"/>`},
+		{"other title", "/np/resource/title/NPWR00001_00/matching/NPWR00001_00-matching.xml", key, "agent.example.invalid", 200,
+			`<matching2 status="maintenance" titleid="NPWR00001_00"/>`},
+		{"missing key", prefix + "NPWR05636_00-matching.xml", nil, "", 503, ""},
+		{"mismatched title", prefix + "NPUB31419_00-matching.xml", key, "agent.example.invalid", 404, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			RegisterDiscoveryResources(mux, nil, test.key, "", test.host, 3478)
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, test.path, nil))
+			if response.Code != test.code {
+				t.Fatalf("status %d, want %d", response.Code, test.code)
+			}
+			if test.body == "" {
+				return
+			}
+			comment, body, _ := strings.Cut(response.Body.String(), "\n")
+			if body != `<?xml version="1.0" encoding="UTF-8"?>`+test.body {
+				t.Fatalf("unexpected matching resource: %q", body)
+			}
+			padded := make([]byte, (len(body)+63)/64*64)
+			copy(padded, body)
+			mac := hmac.New(sha1.New, key)
+			mac.Write(padded)
+			if comment != "<!--Sce-Np-Signature: "+hex.EncodeToString(mac.Sum(nil))+"-->" {
+				t.Fatal("invalid Matching2 resource signature")
+			}
+		})
+	}
+}
 
 func TestXMBResources(t *testing.T) {
 	mux := http.NewServeMux()

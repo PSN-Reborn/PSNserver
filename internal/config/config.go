@@ -7,6 +7,7 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -31,6 +32,8 @@ type Config struct {
 	TrophyResourceKey     []byte
 	TrophyServiceHost     string
 	MatchingResourceKey   []byte
+	MatchingAgentHost     string
+	MatchingAgentPort     uint16
 	ReportResourceKey     []byte
 }
 
@@ -69,6 +72,17 @@ func Load() (Config, error) {
 			}
 			*key = decoded
 		}
+	}
+	if addr := os.Getenv("PSN_MATCHING_AGENT_ADDR"); addr != "" {
+		host, port, err := net.SplitHostPort(addr)
+		number, portErr := strconv.ParseUint(port, 10, 16)
+		if err != nil || !validDNSName(host) || net.ParseIP(host) != nil || portErr != nil || number == 0 {
+			return Config{}, errors.New("PSN_MATCHING_AGENT_ADDR must contain a DNS hostname and a port")
+		}
+		if len(c.MatchingResourceKey) == 0 {
+			return Config{}, errors.New("PSN_MATCHING_AGENT_ADDR requires PSN_MATCHING_RESOURCE_KEY")
+		}
+		c.MatchingAgentHost, c.MatchingAgentPort = host, uint16(number)
 	}
 	if c.DatabaseURL == "" {
 		return Config{}, errors.New("PSN_DATABASE_URL is required")

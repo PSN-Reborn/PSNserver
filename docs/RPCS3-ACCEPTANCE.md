@@ -53,6 +53,10 @@ Resource signing keys are optional until firmware requests signed resources:
   characters.
 - `PSN_MATCHING_RESOURCE_KEY`: exactly 20 bytes, supplied as 40 hexadecimal
   characters.
+- `PSN_MATCHING_AGENT_ADDR`: optional `hostname:port` of a compatible
+  Matching2 agent. With a signing key, this advertises that agent for
+  Minecraft `NPWR05636_00`; other titles still receive maintenance. The
+  HTTP discovery route does not run the agent.
 
 ## Gate 1: Pier setup
 

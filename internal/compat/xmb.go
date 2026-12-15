@@ -112,7 +112,7 @@ func serveRegistrationNotice(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func RegisterDiscoveryResources(mux *http.ServeMux, trophyKey, matchingKey []byte, trophyHost string) {
+func RegisterDiscoveryResources(mux *http.ServeMux, trophyKey, matchingKey []byte, trophyHost, matchingHost string, matchingPort uint16) {
 	trophy := `<?xml version="1.0" encoding="UTF-8"?><nptrophy status="maintenance"><interval>60</interval></nptrophy>`
 	if trophyHost != "" {
 		var host strings.Builder
@@ -128,7 +128,16 @@ func RegisterDiscoveryResources(mux *http.ServeMux, trophyKey, matchingKey []byt
 			http.NotFound(w, r)
 			return
 		}
-		writeSignedResource(w, r, matchingKey, `<?xml version="1.0" encoding="UTF-8"?><matching2 status="maintenance" titleid="`+title+`"/>`)
+		const declaration = `<?xml version="1.0" encoding="UTF-8"?>`
+		document := declaration + `<matching2 status="maintenance" titleid="` + title + `"/>`
+		if title == "NPWR05636_00" && matchingHost != "" && matchingPort != 0 {
+			var host strings.Builder
+			_ = xml.EscapeText(&host, []byte(matchingHost))
+			document = declaration + `<matching2 status="alive" titleid="` + title + `">` +
+				`<agent-fqdn id="1" status="alive" port="` + strconv.Itoa(int(matchingPort)) + `">` + host.String() +
+				`</agent-fqdn></matching2>`
+		}
+		writeSignedResource(w, r, matchingKey, document)
 	})
 }
 
