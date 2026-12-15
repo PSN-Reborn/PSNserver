@@ -25,10 +25,16 @@ func (s *server) adminOperations(w http.ResponseWriter, r *http.Request) {
 		RankingMaintenance  bool   `json:"ranking_maintenance"`
 	}
 	games := map[string]*game{}
-	for _, id := range s.cfg.MatchingTitles {
+	matchingTitles, rankingTitles := s.cfg.MatchingTitles, s.cfg.RankingTitles
+	if state := s.registryAdmin; state != nil {
+		state.mu.Lock()
+		matchingTitles, rankingTitles = state.registry.DiscoveryTitles()
+		state.mu.Unlock()
+	}
+	for _, id := range matchingTitles {
 		games[id] = &game{ID: id, Matching: s.cfg.MatchingAgentHost != "" && s.cfg.MatchingAgentPort != 0}
 	}
-	for _, id := range s.cfg.RankingTitles {
+	for _, id := range rankingTitles {
 		if games[id] == nil {
 			games[id] = &game{ID: id}
 		}

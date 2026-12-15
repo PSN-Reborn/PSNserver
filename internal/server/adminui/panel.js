@@ -373,6 +373,31 @@ function renderOperations(data) {
         line.append(node("span", label), badge); card.append(line);
     }
     if (section === "games") {
+        const editor=node("article","");
+        editor.append(node("h2","Редактор общего реестра"),node("p","Изменения применяются к Matching2 и Score с перезапуском адаптеров. Пустые passphrase существующих сервисов сохраняют текущие ключи."));
+        const fetchRegistry=node("button","Загрузить реестр для редактирования");
+        fetchRegistry.addEventListener("click",run(async()=>{
+            fetchRegistry.disabled=true;
+            try {
+                const snapshot=await api("/v1/admin/game-registry");
+                if(section!=="games"||!editor.isConnected)return;
+                const form=node("form","");
+                const label=node("label","Реестр JSON"),input=node("textarea","");
+                input.value=JSON.stringify(snapshot.registry,null,2);input.rows=20;input.spellcheck=false;input.required=true;label.append(input);label.className="registry-json";
+                form.append(label);control(form,"reason","Причина изменения");
+                const submit=node("button","Применить реестр");submit.type="submit";form.append(submit);
+                form.addEventListener("submit",run(async()=>{
+                    const registry=JSON.parse(input.value);
+                    if(!confirm("Применить реестр с перезапуском игровых адаптеров? Активные подключения могут прерваться. При ошибке будет запрошен откат."))return;
+                    submit.disabled=true;
+                    try {
+                        await api("/v1/admin/game-registry","PUT",{expected_generation:snapshot.generation,reason:form.elements.reason.value,registry});
+                        input.value="";await load();notice.textContent="Реестр применён. Операция записана в аудит.";
+                    } finally {submit.disabled=false;}
+                }));
+                editor.querySelector("form")?.remove();editor.append(form);
+            } finally {fetchRegistry.disabled=false;}
+        }));editor.append(fetchRegistry);results.append(editor);
         for (const game of data.games) {
             const card = node("article", ""); card.append(node("h2", game.id));
             row(card, "Matching2", game.matching ? "Маршрут настроен" : "Maintenance", game.matching);

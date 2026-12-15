@@ -31,9 +31,15 @@ func (s *server) adminGameMaintenance(w http.ResponseWriter, r *http.Request) {
 	}
 	title := r.PathValue("id")
 	input.Reason = strings.TrimSpace(input.Reason)
-	titles := s.cfg.MatchingTitles
+	matching, ranking := s.cfg.MatchingTitles, s.cfg.RankingTitles
+	if state := s.registryAdmin; state != nil {
+		state.mu.Lock()
+		matching, ranking = state.registry.DiscoveryTitles()
+		state.mu.Unlock()
+	}
+	titles := matching
 	if input.Service == "ranking" {
-		titles = s.cfg.RankingTitles
+		titles = ranking
 	} else if input.Service != "matching" {
 		writeError(w, 400, "invalid service")
 		return
