@@ -98,6 +98,10 @@ func (s *server) nativeTrophyRead(w http.ResponseWriter, r *http.Request, signer
 		s.nativeTrophyDetails(w, r, request, id, strings.ToLower(target))
 		return
 	}
+	if route == "get_latest_trophies_privacy" {
+		s.nativeLatestTrophies(w, r, request, id, strings.ToLower(target))
+		return
+	}
 	var active, visible bool
 	var counts nativeTrophyCounts
 	var titles []nativeTrophyTitle
@@ -152,6 +156,69 @@ func (s *server) nativeTrophyRead(w http.ResponseWriter, r *http.Request, signer
 		Result  string   `xml:"result,attr"`
 		Info    summary  `xml:"list>info"`
 	}{Result: "00", Info: summary{JID: request.JID, Points: points, Level: legacyTrophyLevel(points), Counts: counts}})
+}
+
+func (s *server) nativeLatestTrophies(w http.ResponseWriter, r *http.Request, request nativeXMLRequest, id compat.TicketIdentity, target string) {
+	const maxRecent = 8
+	if request.TrophyMax < 0 {
+		http.Error(w, "invalid trophy page", http.StatusBadRequest)
+		return
+	}
+	limit := maxRecent
+	if request.TrophyMax > 0 {
+		limit = min(limit, request.TrophyMax)
+	}
+	rows, err := s.db.Query(r.Context(), nativeVisibleTrophyAccount+`
+	SELECT EXISTS (SELECT 1 FROM viewer), EXISTS (SELECT 1 FROM target), recent.*
+	FROM (SELECT 1) AS base LEFT JOIN LATERAL (
+		SELECT u.game_id,u.trophy_id,d.grade,u.unlocked_at FROM target t
+		JOIN trophy_unlocks u ON u.user_id=t.id JOIN trophy_definitions d USING (game_id,trophy_id)
+		WHERE u.game_id ~ '^NPWR[0-9]{5}_[0-9]{2}$' AND u.trophy_id<1024
+		ORDER BY u.unlocked_at DESC,u.game_id,u.trophy_id LIMIT $5
+	) recent ON true
+	ORDER BY recent.unlocked_at DESC,recent.game_id,recent.trophy_id`, id.AccountID, id.Epoch, id.OnlineID, target, limit)
+	if err != nil {
+		http.Error(w, "trophy service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer rows.Close()
+	type recentTrophy struct {
+		Game string `xml:"npcommid,attr"`
+		nativeTrophy
+	}
+	result := struct {
+		XMLName xml.Name       `xml:"nptrophy"`
+		Result  string         `xml:"result,attr"`
+		Entries []recentTrophy `xml:"trophies>trophy"`
+	}{Result: "00"}
+	for rows.Next() {
+		var active, visible bool
+		var game, grade *string
+		var trophyID *int
+		var unlockedAt *time.Time
+		if err := rows.Scan(&active, &visible, &game, &trophyID, &grade, &unlockedAt); err != nil {
+			http.Error(w, "trophy service unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if !active {
+			http.Error(w, "invalid ticket", http.StatusUnauthorized)
+			return
+		}
+		if !visible {
+			http.NotFound(w, r)
+			return
+		}
+		if game != nil {
+			result.Entries = append(result.Entries, recentTrophy{Game: *game, nativeTrophy: nativeTrophy{
+				ID: *trophyID + 1, Grade: strconv.Itoa(slices.Index(nativeTrophyGrades[:], *grade)), Timestamp: unlockedAt.UTC().Format(time.RFC3339),
+			}})
+		}
+	}
+	if rows.Err() != nil {
+		http.Error(w, "trophy service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeNativeXML(w, result)
 }
 
 func (s *server) nativeTrophyDetails(w http.ResponseWriter, r *http.Request, request nativeXMLRequest, id compat.TicketIdentity, target string) {

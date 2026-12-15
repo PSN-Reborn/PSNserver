@@ -649,6 +649,11 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		if summary.Code != 200 || !strings.Contains(summary.Body.String(), "<point>15</point>") {
 			t.Fatalf("native trophy summary: %d %s", summary.Code, summary.Body.String())
 		}
+		latestBody := `<nptrophy><ticket>` + base64.StdEncoding.EncodeToString(ticket.Body.Bytes()) + `</ticket><max>1</max></nptrophy>`
+		latest := post("/trophy/sec/get_latest_trophies_privacy", "text/xml", latestBody, true)
+		if latest.Code != http.StatusOK || !strings.Contains(latest.Body.String(), `<trophies><trophy npcommid="`+nativeGame+`" id="1" type="0">2025-01-01T00:00:00Z</trophy></trophies>`) {
+			t.Fatalf("native latest trophy: %d %s", latest.Code, latest.Body.String())
+		}
 		for _, page := range []struct{ start, want string }{
 			{"1", `<list><info npcommid="` + nativeGame + `"><last-updated>2025-01-01T00:00:00Z</last-updated><types bronze="1"`},
 			{"2", `<list></list>`},
@@ -672,6 +677,9 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		}
 		if details := post("/trophy/sec/get_trophies_privacy", "text/xml", detailsBody, true); details.Code != http.StatusUnauthorized {
 			t.Fatalf("revoked trophy ticket accepted: %d", details.Code)
+		}
+		if latest := post("/trophy/sec/get_latest_trophies_privacy", "text/xml", latestBody, true); latest.Code != http.StatusUnauthorized {
+			t.Fatalf("revoked latest trophy ticket accepted: %d", latest.Code)
 		}
 	})
 	request("POST", "/v1/auth/register", "", account, 409)
