@@ -3,29 +3,26 @@ package server
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/xml"
 	"io"
 	"net"
-	"os"
 	"time"
 )
 
-func probeXMPP(ctx context.Context, address, hostname, certPath string) string {
+func probeXMPP(ctx context.Context, address, hostname string) string {
 	if address == "" || hostname == "" {
 		return "not_configured"
 	}
-	roots, err := x509.SystemCertPool()
-	if err != nil {
-		roots = x509.NewCertPool()
-	}
-	if certPath != "" {
-		pem, err := os.ReadFile(certPath)
-		if err != nil || !roots.AppendCertsFromPEM(pem) {
-			return "trust_configuration_error"
+	if host, port, err := net.SplitHostPort(address); err == nil {
+		if host == "" || host == "0.0.0.0" {
+			address = net.JoinHostPort("127.0.0.1", port)
+		}
+		if host == "::" {
+			address = net.JoinHostPort("::1", port)
 		}
 	}
-	dialer := tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second}, Config: &tls.Config{ServerName: hostname, RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	// Server certificate bundles are not trust stores. Use system CA roots.
+	dialer := tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second}, Config: &tls.Config{ServerName: hostname, MinVersion: tls.VersionTLS12}}
 	conn, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
 		return "tls_or_connection_failed"
