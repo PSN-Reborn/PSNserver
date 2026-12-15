@@ -10,6 +10,18 @@ let loadVersion = 0;
 let newsID = null;
 let monitorSession;
 let playersTimer;
+const sections = {
+    overview: ["Обзор сети", "Сообщество и инфраструктура в одном поле зрения."],
+    users: ["Игроки", "Подключения, игровая активность и управление аккаунтами."],
+    games: ["Игры и сервисы", "Эффективная конфигурация Discovery. Доступность в игре проверяется отдельно."],
+    rooms: ["Комнаты", "Сессии игроков в общих игровых сервисах."],
+    leaderboards: ["Лидерборды", "Таблицы результатов и политики записи Score."],
+    diagnostics: ["Диагностика", "Версия сервера, инфраструктура и маршруты."],
+    reports: ["Жалобы", "Обращения игроков и решения модерации."],
+    audit: ["Журнал действий", "Кто, когда и по какой причине изменил статус аккаунта."],
+    oauth: ["Интеграции", "Клиенты OAuth и разрешения приложений."],
+    news: ["Новости", "Публикации для What’s New в XMB."]
+};
 const formatDate = (value) => value ? new Date(value).toLocaleString("ru-RU") : "нет данных";
 
 async function api(path, method = "GET", body) {
@@ -116,7 +128,11 @@ function render(item) {
     const card = document.createElement("article");
     switch (section) {
         case "overview":
-            card.append(node("h2", "Состояние сервиса"), node("p", `Аккаунты: ${item.accounts} · Активные: ${item.active_accounts} · Жалобы в очереди: ${item.pending_reports} · OAuth-клиенты: ${item.oauth_clients}`));
+            card.append(node("h2", "Сообщество Reborn"));
+            { const grid = node("div", ""); grid.className = "stat-grid";
+              for (const [label, value] of [["Аккаунты",item.accounts],["Активные аккаунты",item.active_accounts],["Ожидают решения",item.pending_reports],["Интеграции",item.oauth_clients]]) {
+                  const stat = node("div", ""); stat.className="stat"; stat.append(node("strong",value),node("span",label)); grid.append(stat);
+              } card.append(grid); }
             break;
         case "users": {
             const header = node("div", "");
@@ -205,6 +221,54 @@ function render(item) {
 async function load() {
     clearTimeout(playersTimer);
     const version = ++loadVersion;
+    if (section === "leaderboards") {
+        const data = await api("/v1/admin/leaderboards");
+        if (version !== loadVersion) return;
+        byId("results").replaceChildren();
+        for (const board of data.boards || []) {
+            const card = node("article", "");
+            card.append(node("h2", board.name || board.id), node("code", board.id));
+            const button = node("button", "Показать результаты");
+            const detail = node("div", ""); detail.className = "ranking-detail";
+            async function showScores(offset = 0) {
+                button.disabled = true;
+                try {
+                    const result = await api(`/v1/admin/leaderboards?board=${encodeURIComponent(board.id)}&offset=${offset}`);
+                    if (version !== loadVersion) return;
+                    const table = node("table", "");
+                    table.append(node("caption", `${board.name || board.id} · Всего результатов: ${result.total}`));
+                    const head = node("thead", ""), headings = node("tr", "");
+                    for (const title of ["Место", "Игрок / ID", "Результат", "Обновлён"]) { const th=node("th",title); th.scope="col"; headings.append(th); }
+                    head.append(headings); table.append(head);
+                    const body=node("tbody", "");
+                    for (const score of result.rows || []) {
+                        const line=node("tr", "");
+                        for (const value of [score.rank, score.account_id || score.pid, score.display || String(score.score), formatDate(score.updated_at)]) line.append(node("td", value));
+                        body.append(line);
+                    }
+                    table.append(body); detail.replaceChildren(table);
+                    if (!result.rows?.length) detail.append(node("p", "Результатов пока нет."));
+                    const controls=node("footer", "");
+                    const prev=node("button", "Назад"), next=node("button", "Далее");
+                    prev.disabled=offset===0; next.disabled=offset+result.limit>=result.total;
+                    prev.addEventListener("click",run(()=>showScores(Math.max(0,offset-50))));
+                    next.addEventListener("click",run(()=>showScores(offset+50)));
+                    controls.append(prev,next); detail.append(controls);
+                } finally { button.disabled=false; }
+            }
+            button.addEventListener("click", run(() => showScores()));
+            card.append(detail);
+            card.append(button); byId("results").append(card);
+        }
+        if (!data.boards?.length) byId("results").append(node("article", "Источник подключён. Таблиц результатов пока нет."));
+        return;
+    }
+    if (["games", "rooms", "leaderboards", "diagnostics"].includes(section)) {
+        const data = await api("/v1/admin/operations");
+        if (version !== loadVersion) return;
+        renderOperations(data);
+        return;
+    }
     const params = new URLSearchParams({page, q: query});
     const path = `/v1/admin/panel/${section}?${params}`;
     const data = await api(path);
@@ -231,7 +295,7 @@ function schedulePlayerRefresh(path, version) {
                 }
             }
         } catch {
-            // Keep the last visible status during a temporary connection failure.
+            if (version === loadVersion && token) notice.textContent = "Статусы игроков не обновлены. Показаны последние полученные данные.";
         } finally {
             if (version === loadVersion && section === "users" && token) schedulePlayerRefresh(path, version);
         }
@@ -241,6 +305,8 @@ function schedulePlayerRefresh(path, version) {
 async function openSection(value, filter = "") {
     stopMonitor();
     section = value;
+    byId("section-title").textContent = sections[section][0];
+    byId("section-description").textContent = sections[section][1];
     page = 0;
     query = filter;
     byId("search").hidden = section !== "users";
@@ -249,7 +315,7 @@ async function openSection(value, filter = "") {
     byId("news").hidden = section !== "news";
     byId("monitor").hidden = section !== "overview";
     byId("results").classList.toggle("users", section === "users");
-    byId("prev").parentElement.hidden = section === "overview";
+    byId("prev").parentElement.hidden = ["overview", "games", "rooms", "leaderboards", "diagnostics"].includes(section);
     editNews();
     byId("client-secret").textContent = "";
     byId("results").replaceChildren();
@@ -261,6 +327,40 @@ async function openSection(value, filter = "") {
     await load();
     if (section === "overview" && value === "overview" && token && !monitorSession) startMonitor();
 }
+
+function renderOperations(data) {
+    const results = byId("results");
+    results.replaceChildren();
+    function row(card, label, value, ready = false) {
+        const line = node("div", ""); line.className = "service-row";
+        const badge = node("span", value); badge.className = ready ? "badge" : "badge pending";
+        line.append(node("span", label), badge); card.append(line);
+    }
+    if (section === "games") {
+        for (const game of data.games) {
+            const card = node("article", ""); card.append(node("h2", game.id));
+            row(card, "Matching2", game.matching ? "Маршрут настроен" : "Maintenance", game.matching);
+            row(card, "Score / Ranking", game.ranking ? "Маршрут настроен" : "Maintenance", game.ranking);
+            row(card, "Проверка в игре", "Не подтверждена"); results.append(card);
+        }
+        if (!data.games.length) results.append(node("article", "В эффективном реестре нет игр. Добавьте игры в общую конфигурацию сервисов."));
+    } else if (section === "diagnostics") {
+        const card = node("article", ""); card.append(node("h2", "Инфраструктура"));
+        row(card, "PostgreSQL", "Запрос выполнен", true);
+        row(card, "XMPP", data.xmpp_configured ? "Настроен · доступность не проверена" : "Не настроен");
+        row(card, "Matching2", data.matching_host ? `${data.matching_host}:${data.matching_port}` : "Маршрут отсутствует");
+        row(card, "Ranking", data.ranking_host || "Маршрут отсутствует");
+        row(card, "Коммит", data.build.revision);
+        row(card, "Платформа", `${data.build.platform} · ${data.build.go}`);
+        card.append(node("p", `Снимок конфигурации: ${formatDate(data.sampled_at)}${data.build.modified ? " · сборка с локальными изменениями" : ""}`)); results.append(card);
+    } else {
+        const card = node("article", ""); card.className = "empty-state";
+        const label = node("span", "ИСТОЧНИК ДАННЫХ НЕ ПОДКЛЮЧЁН"); label.className="eyebrow";
+        card.append(label, node("h2", section === "rooms" ? "Комнаты пока недоступны для просмотра" : "Таблицы пока недоступны для просмотра"), node("p", "Сервис работает отдельно от панели. Нужен авторизованный административный API. Отсутствие данных здесь не означает, что записей нет.")); results.append(card);
+    }
+}
+
+byId("refresh").addEventListener("click", run(load));
 
 function stopMonitor() {
     if (monitorSession) clearTimeout(monitorSession.timer);

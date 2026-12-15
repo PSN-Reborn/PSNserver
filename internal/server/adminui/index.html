@@ -10,25 +10,34 @@
 <body>
 <main class="window">
     <header class="titlebar">
-        <span class="traffic-lights" aria-hidden="true"><i></i><i></i><i></i></span>
-        <h1>PSN Reborn <small>Администрирование</small></h1>
+        <a class="brand" href="/admin" aria-label="Reborn — главная">R<span>REBORN<small>NETWORK CONTROL</small></span></a>
+        <span class="environment">Панель управления сетью</span>
         <button id="logout" hidden>Выйти</button>
     </header>
     <p id="notice" role="status"></p>
     <form id="login" method="post">
+        <div class="login-heading"><span class="eyebrow">ДОСТУП К СЕТИ</span><h1>С возвращением.</h1><p>Игроки, сервисы и сообщество.<br>В одном рабочем пространстве.</p></div>
         <label>Электронная почта <input name="email" type="email" autocomplete="username" required></label>
         <label>Пароль <input name="password" type="password" autocomplete="current-password" required></label>
         <button>Войти</button>
     </form>
     <section id="panel" hidden>
         <nav aria-label="Разделы панели">
+            <span class="nav-label">Рабочее пространство</span>
             <button data-section="overview">Обзор</button><button data-section="users">Игроки</button>
+            <button data-section="games">Игры и сервисы</button>
+            <button data-section="rooms">Комнаты</button>
+            <button data-section="leaderboards">Лидерборды</button>
+            <span class="nav-label">Сообщество</span>
             <button data-section="reports">Жалобы</button><button data-section="audit">Журнал</button>
             <button data-section="oauth">OAuth</button>
             <button data-section="news">Новости</button>
+            <span class="nav-label">Система</span>
+            <button data-section="diagnostics">Диагностика</button>
             <button id="password-toggle" type="button" aria-expanded="false" aria-controls="password">Сменить пароль</button>
         </nav>
         <div class="workspace">
+        <header class="page-heading"><div><span class="eyebrow">REBORN / OPERATIONS</span><h1 id="section-title">Обзор сети</h1><p id="section-description">Состояние сообщества и инфраструктуры.</p></div><button id="refresh" type="button">Обновить данные</button></header>
         <section id="monitor" hidden>
             <h2>Нагрузка сервера</h2>
             <p id="metrics-status">Подключение…</p>

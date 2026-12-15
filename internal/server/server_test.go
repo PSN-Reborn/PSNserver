@@ -1122,6 +1122,10 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	request("GET", "/v1/admin/panel/news", adminToken, nil, 403)
 	request("GET", "/v1/admin/metrics", "", nil, 401)
 	request("GET", "/v1/admin/metrics", adminToken, nil, 403)
+	request("GET", "/v1/admin/operations", "", nil, 401)
+	request("GET", "/v1/admin/operations", adminToken, nil, 403)
+	request("GET", "/v1/admin/leaderboards", "", nil, 401)
+	request("GET", "/v1/admin/leaderboards", adminToken, nil, 403)
 	badgePath := "/v1/admin/users/" + otherAccount["id"].(string) + "/plus-badge"
 	request("PATCH", badgePath, adminToken, map[string]bool{"enabled": true}, 403)
 	moderationPath := "/v1/admin/users/" + otherAccount["id"].(string) + "/status"
@@ -1131,6 +1135,10 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 		t.Fatal(err)
 	}
 	hostMetrics := request("GET", "/v1/admin/metrics", adminToken, nil, 200)
+	operations := request("GET", "/v1/admin/operations", adminToken, nil, 200)
+	if operations["database"] != "reachable" || operations["games"] == nil || operations["build"] == nil {
+		t.Fatal("missing operations metadata")
+	}
 	if _, ok := hostMetrics["sampled_at"].(string); !ok {
 		t.Fatal("missing host metrics timestamp")
 	}

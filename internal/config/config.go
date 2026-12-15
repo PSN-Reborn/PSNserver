@@ -41,6 +41,7 @@ type Config struct {
 	ReportResourceKey     []byte
 	MatchingTitles        []string
 	RankingTitles         []string
+	AdminRankingURL       string
 }
 
 func Load() (Config, error) {
@@ -61,6 +62,7 @@ func Load() (Config, error) {
 		TrophyServiceHost:   os.Getenv("PSN_TROPHY_SERVICE_HOST"),
 		RankingServiceHost:  os.Getenv("PSN_RANKING_SERVICE_HOST"),
 		GameAccountSocket:   os.Getenv("PSN_GAME_ACCOUNT_SOCKET"),
+		AdminRankingURL:     os.Getenv("PSN_ADMIN_RANKING_URL"),
 	}
 	for name, target := range map[string]*[]string{
 		"PSN_MATCHING_DISCOVERY_TITLES": &c.MatchingTitles,
@@ -74,6 +76,13 @@ func Load() (Config, error) {
 	}
 	if net.ParseIP(c.NativeProfileHost) != nil || !validDNSName(c.NativeProfileHost) {
 		return Config{}, errors.New("PSN_NATIVE_PROFILE_HOST must be a DNS hostname")
+	}
+	if c.AdminRankingURL != "" {
+		u, err := url.Parse(c.AdminRankingURL)
+		if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || net.ParseIP(u.Hostname()) == nil || !net.ParseIP(u.Hostname()).IsLoopback() {
+			return Config{}, errors.New("PSN_ADMIN_RANKING_URL must be a loopback HTTP origin")
+		}
+		c.AdminRankingURL = strings.TrimRight(c.AdminRankingURL, "/")
 	}
 	if path := os.Getenv("PSN_GAME_REGISTRY"); path != "" {
 		if os.Getenv("PSN_MATCHING_DISCOVERY_TITLES") != "" || os.Getenv("PSN_RANKING_DISCOVERY_TITLES") != "" {
