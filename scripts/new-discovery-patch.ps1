@@ -22,8 +22,8 @@ $lines = @(
     '    Games:'
     '      All:'
     '        All: [All]'
-    '    Patch Version: "1.0"'
-    '    Notes: "Route Matching2 and ranking discovery to Reborn over HTTPS and retain the VSH signature verifier. Enable with the Reborn VSH account patch."'
+    '    Patch Version: "1.1"'
+    '    Notes: "Route Matching2 and ranking discovery to Reborn over HTTPS and retain the VSH signature verifier. Requires the Reborn VSH account patch with its ISRG Root X1 loader."'
     '    Patch:'
     '      # VSH XORs each stored key byte with 0x7f before computing HMAC-SHA1.'
 )
@@ -46,6 +46,11 @@ $lines += @(
     '      - [be32, 0x002216F4, 0x38A00008]' # copy all 8 bytes of https://
     '      - [be32, 0x00221828, 0x38A00008]'
     '      - [be32, 0x00221A24, 0x48000028]' # skip appending the region and Sony suffix
+    '      # Matching2 login uses a separate trust store from HTTPS discovery.'
+    '      # Reuse the account patch loader at 0x2211AC to size and read ISRG Root X1.'
+    '      # Leave Matching2 peer certificate parsing and chain verification intact.'
+    '      - [be32, 0x002A2050, 0x4BF7F15D]' # bl 0x2211AC: query PEM size
+    '      - [be32, 0x002A2090, 0x4BF7F11D]' # bl 0x2211AC: read PEM
 )
 
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
