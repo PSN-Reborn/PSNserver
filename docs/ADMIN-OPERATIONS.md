@@ -38,6 +38,16 @@ in-game counts, and HTTP 4xx/5xx counters since process startup.
 
 ## Remaining work
 
+The optional `deploy/registry-client.py` connects to a group-restricted systemd
+socket (`psnreborn-registry.socket`). Its per-connection service calls the fixed
+helper with only a validated service and generation ID. This preserves the main
+server's `NoNewPrivileges=true`. Installation is not yet enabled on the VPS.
+The socket adapter serializes individual installs with a nonblocking file lock;
+it does not replace cross-process coordination of an entire registry transaction.
+Helper, socket adapter, and configuration must be root-owned. The server needs a
+private writable generation directory declared in its systemd sandbox. Production
+apply/rollback acceptance remains pending.
+
 Registry API wiring is opt-in with `PSN_GAME_REGISTRY`,
 `PSN_GAME_REGISTRY_GENERATIONS` and `PSN_GAME_REGISTRY_HELPER`. GET/PUT
 `/v1/admin/game-registry` requires an administrator. GET redacts passphrases;

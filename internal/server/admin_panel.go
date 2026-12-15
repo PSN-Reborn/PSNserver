@@ -15,7 +15,7 @@ import (
 var adminAssets embed.FS
 
 func (s *server) registerAdminPanel(mux *http.ServeMux) {
-	for path, file := range map[string]string{"/admin": "index.html", "/admin/panel.js": "panel.js", "/admin/panel.css": "panel.css"} {
+	for path, file := range map[string]string{"/admin": "index.html", "/admin/panel.js": "panel.js", "/admin/panel.css": "panel.css", "/admin/ps-plus.svg": "ps-plus.svg"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")

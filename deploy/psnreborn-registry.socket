@@ -1,0 +1,14 @@
+[Unit]
+Description=Reborn fixed registry installation socket
+
+[Socket]
+ListenStream=/run/psnreborn-registry.sock
+SocketUser=root
+SocketGroup=psnreborn
+SocketMode=0660
+Accept=yes
+MaxConnections=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

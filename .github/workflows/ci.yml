@@ -46,6 +46,8 @@ jobs:
           cache: true
       - run: test -z "$(gofmt -l $(find . -name '*.go' -not -path './vendor/*'))"
       - run: go vet ./...
+      - name: Registry helper contracts
+        run: python3 -m unittest discover -s deploy -p 'test_registry_*.py' -v
       - name: Registry API apply rollback and recovery integration
         run: go test -race -v ./internal/server ./internal/gameadmin -run 'TestRegistryAPIApplyRollbackRecovery|TestDatabaseJournalAtomicAuditAndRecovery' -count=1
         env:

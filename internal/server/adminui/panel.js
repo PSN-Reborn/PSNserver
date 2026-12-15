@@ -154,7 +154,9 @@ function render(item) {
             presence.dataset.playerPresence = item.id;
             showPlayerPresence(presence, item);
             const name = node("h2", item.online_id);
-            const plus = node("span", "+ Plus");
+            const plus = node("span", "Plus");
+            const plusIcon = node("img", ""); plusIcon.src="/admin/ps-plus.svg";plusIcon.alt="";plusIcon.width=20;plusIcon.height=20;
+            plus.prepend(plusIcon);plus.title="Plus Reborn";
             plus.className = "player-plus";
             name.append(plus);
             profile.append(name, node("p", item.display_name), presence);
