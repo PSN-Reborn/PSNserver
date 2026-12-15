@@ -14,11 +14,27 @@ func (s *server) adminMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cpu := adminCPUUsage(r.Context())
+	online := make(map[string]bool)
+	for _, id := range s.hub.OnlineIDs() {
+		online[id] = true
+	}
+	s.nativeRooms.mu.Lock()
+	for peer := range s.nativeRooms.peers {
+		online[peer.identity.AccountID] = true
+	}
+	s.nativeRooms.mu.Unlock()
+	playing := 0
+	for id := range online {
+		if s.nativeGames.get(id).Mode == "game" {
+			playing++
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sampled_at":  time.Now().UTC(),
 		"cpu_percent": cpu,
 		"memory":      adminHostMemory(),
 		"disk":        adminHostDisk(),
+		"presence":    map[string]int{"connected_accounts": len(online), "in_game": playing},
 		"http":        map[string]any{"in_flight": s.requestMetrics.inFlight.Load(), "client_errors": s.requestMetrics.completed[4].Load(), "server_errors": s.requestMetrics.completed[5].Load(), "scope": "since process start"},
 	})
 }

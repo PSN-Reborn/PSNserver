@@ -1128,6 +1128,8 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	request("GET", "/v1/admin/leaderboards", adminToken, nil, 403)
 	request("GET", "/v1/admin/panel/sessions", "", nil, 401)
 	request("GET", "/v1/admin/panel/sessions", adminToken, nil, 403)
+	request("GET", "/v1/admin/rooms", "", nil, 401)
+	request("GET", "/v1/admin/rooms", adminToken, nil, 403)
 	badgePath := "/v1/admin/users/" + otherAccount["id"].(string) + "/plus-badge"
 	request("PATCH", badgePath, adminToken, map[string]bool{"enabled": true}, 403)
 	moderationPath := "/v1/admin/users/" + otherAccount["id"].(string) + "/status"

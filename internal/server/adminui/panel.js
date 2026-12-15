@@ -242,6 +242,17 @@ function render(item) {
 async function load() {
     clearTimeout(playersTimer);
     const version = ++loadVersion;
+    if (section === "rooms") {
+        const data = await api(`/v1/admin/rooms?page=${page}`);
+        if (version !== loadVersion) return;
+        const cards=data.items.map(room=>{
+            const card=node("article", ""); card.append(node("h2",`${room.title} · ${room.kind}`),node("code",room.id),node("p",`Хост: ${room.host}`),node("p",`${room.members.length} / ${room.max_members} · ${room.open ? "Открыта" : "Закрыта"} · ${formatDate(room.created_at)}`));
+            const list=node("ul", "");for(const member of room.members)list.append(node("li",`${member.name || member.id} · ${formatDate(member.joined_at)}`));card.append(list);return card;
+        });
+        byId("results").replaceChildren(...(cards.length?cards:[node("article","Активных комнат нет.")]));
+        byId("prev").disabled=page===0;byId("next").disabled=!data.has_more;byId("page").textContent=`Страница ${page+1}`;
+        return;
+    }
     if (section === "leaderboards") {
         const data = await api("/v1/admin/leaderboards");
         if (version !== loadVersion) return;
@@ -336,7 +347,7 @@ async function openSection(value, filter = "") {
     byId("news").hidden = section !== "news";
     byId("monitor").hidden = section !== "overview";
     byId("results").classList.toggle("users", section === "users");
-    byId("prev").parentElement.hidden = ["overview", "games", "rooms", "leaderboards", "diagnostics"].includes(section);
+    byId("prev").parentElement.hidden = ["overview", "games", "leaderboards", "diagnostics"].includes(section);
     editNews();
     byId("client-secret").textContent = "";
     byId("results").replaceChildren();
@@ -363,6 +374,14 @@ function renderOperations(data) {
             row(card, "Matching2", game.matching ? "Маршрут настроен" : "Maintenance", game.matching);
             row(card, "Score / Ranking", game.ranking ? "Маршрут настроен" : "Maintenance", game.ranking);
             row(card, "Проверка в игре", "Не подтверждена"); results.append(card);
+            for(const [service,label,enabled] of [["matching","Matching2",game.matching_maintenance],["ranking","Ranking",game.ranking_maintenance]]) {
+                row(card,`${label}: обслуживание`,enabled?"Включено":"Выключено",!enabled);
+                const form=node("form","");control(form,"reason","Причина изменения");form.append(node("button",enabled?`Возобновить ${label}`:`Обслуживание ${label}`));
+                form.addEventListener("submit",run(async()=>{
+                    if(!confirm(`${enabled?"Возобновить выдачу маршрута":"Включить обслуживание"} ${label} для ${game.id}? Существующие матчи не завершаются этой операцией.`))return;
+                    await api(`/v1/admin/games/${encodeURIComponent(game.id)}/maintenance`,"PATCH",{service,enabled:!enabled,reason:form.elements.reason.value});await load();
+                }));card.append(form);
+            }
         }
         if (!data.games.length) results.append(node("article", "В эффективном реестре нет игр. Добавьте игры в общую конфигурацию сервисов."));
     } else if (section === "diagnostics") {
@@ -417,6 +436,7 @@ function startMonitor() {
             const data = await api("/v1/admin/metrics");
             if (monitorSession !== session) return;
             const {cpu_percent: usage, memory} = data;
+            byId("live-presence").textContent = data.presence ? `Подключённые аккаунты: ${data.presence.connected_accounts} · В игре: ${data.presence.in_game}` : "Статусы подключений недоступны";
             byId("cpu-value").textContent = Number.isFinite(usage) ? `${usage.toLocaleString("ru-RU", {maximumFractionDigits: 1})} %` : "Недоступно";
             byId("memory-value").textContent = memory ? `${gib(memory.available_bytes)} из ${gib(memory.total_bytes)} ГиБ` : "Недоступно";
             byId("disk-value").textContent = data.disk ? `${gib(data.disk.available_bytes)} / ${gib(data.disk.total_bytes)} ГиБ` : "Недоступно";

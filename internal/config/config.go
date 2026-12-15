@@ -14,34 +14,35 @@ import (
 )
 
 type Config struct {
-	ListenAddr            string
-	DatabaseURL           string
-	LogLevel              string
-	SessionTTL            time.Duration
-	DeviceVerificationURI string
-	SMTPAddress           string
-	SMTPUsername          string
-	SMTPPassword          string
-	SMTPFrom              string
-	NativeTicketKeyPath   string
-	TLSCertPath           string
-	TLSKeyPath            string
-	NativeXMPPAddr        string
-	NativeProfileHost     string
-	NativeAvatarPath      string
-	BasicResourceKey      []byte
-	TrophyResourceKey     []byte
-	TrophyServiceHost     string
-	MatchingResourceKey   []byte
-	MatchingAgentHost     string
-	MatchingAgentPort     uint16
-	RankingResourceKey    []byte
-	RankingServiceHost    string
-	GameAccountSocket     string
-	ReportResourceKey     []byte
-	MatchingTitles        []string
-	RankingTitles         []string
-	AdminRankingURL       string
+	ListenAddr                  string
+	DatabaseURL                 string
+	LogLevel                    string
+	SessionTTL                  time.Duration
+	DeviceVerificationURI       string
+	SMTPAddress                 string
+	SMTPUsername                string
+	SMTPPassword                string
+	SMTPFrom                    string
+	NativeTicketKeyPath         string
+	TLSCertPath                 string
+	TLSKeyPath                  string
+	NativeXMPPAddr              string
+	NativeProfileHost           string
+	NativeAvatarPath            string
+	BasicResourceKey            []byte
+	TrophyResourceKey           []byte
+	TrophyServiceHost           string
+	MatchingResourceKey         []byte
+	MatchingAgentHost           string
+	MatchingAgentPort           uint16
+	RankingResourceKey          []byte
+	RankingServiceHost          string
+	GameAccountSocket           string
+	ReportResourceKey           []byte
+	MatchingTitles              []string
+	RankingTitles               []string
+	AdminRankingURL             string
+	AdminMatchmakingDatabaseURL string
 }
 
 func Load() (Config, error) {
@@ -53,16 +54,17 @@ func Load() (Config, error) {
 		DeviceVerificationURI: os.Getenv("PSN_DEVICE_VERIFICATION_URI"),
 		SMTPAddress:           os.Getenv("PSN_SMTP_ADDRESS"), SMTPUsername: os.Getenv("PSN_SMTP_USERNAME"),
 		SMTPPassword: os.Getenv("PSN_SMTP_PASSWORD"), SMTPFrom: os.Getenv("PSN_SMTP_FROM"),
-		NativeTicketKeyPath: os.Getenv("PSN_NATIVE_TICKET_KEY"),
-		TLSCertPath:         os.Getenv("PSN_TLS_CERT"),
-		TLSKeyPath:          os.Getenv("PSN_TLS_KEY"),
-		NativeXMPPAddr:      os.Getenv("PSN_NATIVE_XMPP_ADDR"),
-		NativeProfileHost:   envOr("PSN_NATIVE_PROFILE_HOST", "psn.lcereborn.xyz"),
-		NativeAvatarPath:    os.Getenv("PSN_NATIVE_AVATAR_PATH"),
-		TrophyServiceHost:   os.Getenv("PSN_TROPHY_SERVICE_HOST"),
-		RankingServiceHost:  os.Getenv("PSN_RANKING_SERVICE_HOST"),
-		GameAccountSocket:   os.Getenv("PSN_GAME_ACCOUNT_SOCKET"),
-		AdminRankingURL:     os.Getenv("PSN_ADMIN_RANKING_URL"),
+		NativeTicketKeyPath:         os.Getenv("PSN_NATIVE_TICKET_KEY"),
+		TLSCertPath:                 os.Getenv("PSN_TLS_CERT"),
+		TLSKeyPath:                  os.Getenv("PSN_TLS_KEY"),
+		NativeXMPPAddr:              os.Getenv("PSN_NATIVE_XMPP_ADDR"),
+		NativeProfileHost:           envOr("PSN_NATIVE_PROFILE_HOST", "psn.lcereborn.xyz"),
+		NativeAvatarPath:            os.Getenv("PSN_NATIVE_AVATAR_PATH"),
+		TrophyServiceHost:           os.Getenv("PSN_TROPHY_SERVICE_HOST"),
+		RankingServiceHost:          os.Getenv("PSN_RANKING_SERVICE_HOST"),
+		GameAccountSocket:           os.Getenv("PSN_GAME_ACCOUNT_SOCKET"),
+		AdminRankingURL:             os.Getenv("PSN_ADMIN_RANKING_URL"),
+		AdminMatchmakingDatabaseURL: os.Getenv("PSN_ADMIN_MATCHMAKING_DATABASE_URL"),
 	}
 	for name, target := range map[string]*[]string{
 		"PSN_MATCHING_DISCOVERY_TITLES": &c.MatchingTitles,

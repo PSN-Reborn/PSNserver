@@ -19,13 +19,30 @@ redirects are rejected and response size and request time are bounded.
 The first view lists boards; each board exposes a paginated table of 50 entries.
 Score moderation and audit-backed mutations are not implemented.
 
+## Room reader and account operations
+
+`PSN_ADMIN_MATCHMAKING_DATABASE_URL` connects a dedicated SELECT-only database
+role to the Matchmaking database. Room reads use read-only transactions, a
+five-second deadline and 50-row pages. Results omit join secrets, binary data
+and network endpoints. Provision SELECT on `sessions` and `members` only.
+
+Account cards support timed suspensions (up to 366 days) and session revocation.
+Expiry runs every 15 seconds and after process startup. Revocation increments
+the account epoch and invalidates stored sessions; existing connections detect
+invalid credentials on their subsequent validation. Administrator accounts are
+protected from these actions. Status changes, expiry, session revocation and
+Plus writes are audited. Previous moderation history is migrated into the audit.
+
+The overview includes CPU, RAM, filesystem free space, connected account counts,
+in-game counts, and HTTP 4xx/5xx counters since process startup.
+
 ## Remaining work
 
-- Room inspection requires an administrative read contract in Matching2.
-- Registry editing and maintenance switches need coordinated backend reloads.
-- Timed suspensions and explicit session revocation need audited operations.
+- Registry editing needs coordinated backend reloads. Maintenance switches are
+  implemented per title and service: they change signed Discovery immediately
+  and persist across restarts, without terminating existing matches.
 - Extend the audit beyond account status changes to all administrative writes.
-- Add disk statistics, error aggregates, and independent service probes.
+- Add per-service error aggregates and independent service probes.
 - Complete browser visual checks and live authenticated acceptance before deploy.
 
 UI references: https://linear.app and https://vercel.com/design. Reborn uses its

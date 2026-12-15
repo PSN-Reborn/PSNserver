@@ -14,9 +14,11 @@ func (s *server) adminOperations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type game struct {
-		ID       string `json:"id"`
-		Matching bool   `json:"matching"`
-		Ranking  bool   `json:"ranking"`
+		ID                  string `json:"id"`
+		Matching            bool   `json:"matching"`
+		Ranking             bool   `json:"ranking"`
+		MatchingMaintenance bool   `json:"matching_maintenance"`
+		RankingMaintenance  bool   `json:"ranking_maintenance"`
 	}
 	games := map[string]*game{}
 	for _, id := range s.cfg.MatchingTitles {
@@ -29,6 +31,33 @@ func (s *server) adminOperations(w http.ResponseWriter, r *http.Request) {
 		games[id].Ranking = s.cfg.RankingServiceHost != ""
 	}
 	items := []*game{}
+	rows, err := s.db.Query(r.Context(), `SELECT title_id,service,enabled FROM game_maintenance`)
+	if err != nil {
+		writeError(w, 503, "maintenance state unavailable")
+		return
+	}
+	for rows.Next() {
+		var id, service string
+		var enabled bool
+		if rows.Scan(&id, &service, &enabled) != nil {
+			rows.Close()
+			writeError(w, 503, "maintenance state unavailable")
+			return
+		}
+		if g := games[id]; g != nil {
+			if service == "matching" {
+				g.MatchingMaintenance = enabled
+			} else {
+				g.RankingMaintenance = enabled
+			}
+		}
+	}
+	if rows.Err() != nil {
+		rows.Close()
+		writeError(w, 503, "maintenance state unavailable")
+		return
+	}
+	rows.Close()
 	for _, g := range games {
 		items = append(items, g)
 	}

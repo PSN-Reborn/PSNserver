@@ -79,3 +79,13 @@ func (h *Hub) Online(userID string) bool {
 	defer h.mu.Unlock()
 	return len(h.clients[userID]) > 0
 }
+
+func (h *Hub) OnlineIDs() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ids := make([]string, 0, len(h.clients))
+	for id := range h.clients {
+		ids = append(ids, id)
+	}
+	return ids
+}

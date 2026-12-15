@@ -113,6 +113,10 @@ func serveRegistrationNotice(w http.ResponseWriter, r *http.Request) {
 }
 
 func RegisterDiscoveryResources(mux *http.ServeMux, trophyKey, matchingKey []byte, trophyHost, matchingHost string, matchingPort uint16, titles ...string) {
+	RegisterDiscoveryResourcesWithPolicy(mux, trophyKey, matchingKey, trophyHost, matchingHost, matchingPort, nil, titles...)
+}
+
+func RegisterDiscoveryResourcesWithPolicy(mux *http.ServeMux, trophyKey, matchingKey []byte, trophyHost, matchingHost string, matchingPort uint16, available func(*http.Request, string) bool, titles ...string) {
 	enabledTitles := discoveryTitles(titles)
 	trophy := `<?xml version="1.0" encoding="UTF-8"?><nptrophy status="maintenance"><interval>60</interval></nptrophy>`
 	if trophyHost != "" {
@@ -131,7 +135,7 @@ func RegisterDiscoveryResources(mux *http.ServeMux, trophyKey, matchingKey []byt
 		}
 		const declaration = `<?xml version="1.0" encoding="UTF-8"?>`
 		document := declaration + `<matching2 status="maintenance" titleid="` + title + `"/>`
-		if enabledTitles[title] && matchingHost != "" && matchingPort != 0 {
+		if enabledTitles[title] && matchingHost != "" && matchingPort != 0 && (available == nil || available(r, title)) {
 			var host strings.Builder
 			_ = xml.EscapeText(&host, []byte(matchingHost))
 			document = declaration + `<matching2 status="alive" titleid="` + title + `">` +
@@ -152,6 +156,10 @@ func RegisterReportDiscovery(mux *http.ServeMux, host string, key []byte) {
 }
 
 func RegisterRankingDiscovery(mux *http.ServeMux, host string, key []byte, titles ...string) {
+	RegisterRankingDiscoveryWithPolicy(mux, host, key, nil, titles...)
+}
+
+func RegisterRankingDiscoveryWithPolicy(mux *http.ServeMux, host string, key []byte, available func(*http.Request, string) bool, titles ...string) {
 	enabledTitles := discoveryTitles(titles)
 	var escapedHost strings.Builder
 	_ = xml.EscapeText(&escapedHost, []byte(host))
@@ -163,7 +171,7 @@ func RegisterRankingDiscovery(mux *http.ServeMux, host string, key []byte, title
 		}
 		const declaration = `<?xml version="1.0" encoding="UTF-8"?>`
 		document := declaration + `<ranking status="maintenance" titleid="` + title + `"/>`
-		if enabledTitles[title] && host != "" {
+		if enabledTitles[title] && host != "" && (available == nil || available(r, title)) {
 			document = declaration + `<ranking status="alive" titleid="` + title + `">` +
 				`<record-fqdn>` + escapedHost.String() + `</record-fqdn>` +
 				`<view-fqdn>` + escapedHost.String() + `</view-fqdn></ranking>`

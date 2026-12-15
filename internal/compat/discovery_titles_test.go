@@ -32,3 +32,27 @@ func TestSharedDiscoveryTitleIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoveryMaintenancePolicy(t *testing.T) {
+	key := []byte("ranking-test-key-123")
+	maintenance := true
+	policy := func(_ *http.Request, title string) bool { return title == "NPWR00001_00" && !maintenance }
+	mux := http.NewServeMux()
+	RegisterRankingDiscoveryWithPolicy(mux, "ranking.example.invalid", key, policy, "NPWR00001_00")
+	for _, state := range []bool{true, false, true} {
+		maintenance = state
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/np/resource/title/NPWR00001_00/ranking/NPWR00001_00-ranking.xml", nil))
+		want := `status="alive"`
+		if state {
+			want = `status="maintenance"`
+		}
+		if response.Code != 200 || !strings.Contains(response.Body.String(), want) {
+			t.Fatalf("policy ignored: %s", response.Body.String())
+		}
+		_, body, _ := strings.Cut(response.Body.String(), "\n")
+		if response.Body.String() != string(signResource([]byte(body), key)) {
+			t.Fatal("policy invalidated signature")
+		}
+	}
+}
