@@ -1131,6 +1131,8 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	request("GET", "/v1/admin/rooms", "", nil, 401)
 	request("GET", "/v1/admin/rooms", adminToken, nil, 403)
 	request("GET", "/v1/admin/game-registry", "", nil, 401)
+	request("POST", "/v1/admin/score/delete", "", map[string]any{}, 401)
+	request("POST", "/v1/admin/score/delete", adminToken, map[string]any{}, 403)
 	request("GET", "/v1/admin/game-registry", adminToken, nil, 403)
 	request("PUT", "/v1/admin/game-registry", "", map[string]any{}, 401)
 	request("PUT", "/v1/admin/game-registry", adminToken, map[string]any{}, 403)

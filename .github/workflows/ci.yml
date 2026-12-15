@@ -52,6 +52,10 @@ jobs:
         run: go test -race -v ./internal/server ./internal/gameadmin -run 'TestRegistryAPIApplyRollbackRecovery|TestDatabaseJournalAtomicAuditAndRecovery' -count=1
         env:
           PSN_DATABASE_URL: postgres://psn:psn@localhost:5432/psnreborn?sslmode=disable
+      - name: Score moderation atomic audit
+        run: go test -race -v ./internal/server -run TestScoreModerationAtomicAudit -count=1
+        env:
+          PSN_DATABASE_URL: postgres://psn:psn@localhost:5432/psnreborn?sslmode=disable
       - run: go test -race ./...
         env:
           PSN_DATABASE_URL: postgres://psn:psn@localhost:5432/psnreborn?sslmode=disable

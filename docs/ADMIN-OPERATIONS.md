@@ -38,6 +38,18 @@ in-game counts, and HTTP 4xx/5xx counters since process startup.
 
 ## Remaining work
 
+Score moderation foundation: `POST /v1/admin/score/delete` requires a live admin
+session and `PSN_ADMIN_SCORE_DATABASE_URL`. Input includes `title`, `board`,
+`account`, `sub`, decimal-string `score`, RFC3339 `updated`, and nonempty `reason`.
+The expected score and timestamp prevent deleting a newer submission. Install
+`deploy/score-moderation.sql` in the Score database before enabling this endpoint.
+Its security-definer function deletes exactly one composite key and writes the
+authoritative `score_moderation_audit` in the same transaction. No direct delete
+or audit mutation privileges should be granted to the admin connection role.
+An uncertain response requires checking that audit before retrying. Deployment,
+full-key reader, moderation UI and successful HTTP integration acceptance remain
+pending; existing leaderboard responses do not expose the required `sub` key.
+
 The optional `deploy/registry-client.py` connects to a group-restricted systemd
 socket (`psnreborn-registry.socket`). Its per-connection service calls the fixed
 helper with only a validated service and generation ID. This preserves the main
