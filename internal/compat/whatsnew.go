@@ -125,7 +125,7 @@ func whatsNewDocument(ctx context.Context, news WhatsNewSource) nsxDocument {
 				document.Space.Materials = append(document.Space.Materials, nsxMaterial{
 					ID: tile.ID, Name: tile.Title, From: tile.PublishedAt.UTC().Format(date), Until: "2100-12-31T23:59:00.000Z",
 					LastMod: tile.UpdatedAt.UTC().Format(date), Anno: "picks=1",
-					Image:  nsxLink{Type: "2", URL: url + "/image?v=" + tile.UpdatedAt.UTC().Format(date)},
+					Image:  nsxLink{Type: "2", URL: url + "/" + tile.UpdatedAt.UTC().Format("20060102T150405.000000Z") + "/tile.png"},
 					Target: nsxLink{Type: "u", URL: url}, Country: nsxCountry{Code: "all"}, Language: "all",
 				})
 			}

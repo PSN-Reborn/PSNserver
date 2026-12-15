@@ -75,6 +75,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	compat.RegisterXMBResourcesWithNews(mux, cfg.BasicResourceKey, s.whatsNewTiles)
 	mux.HandleFunc("GET /nsx/whatsnew/news/{id}", s.serveNews)
 	mux.HandleFunc("GET /nsx/whatsnew/news/{id}/image", s.serveNewsImage)
+	mux.HandleFunc("GET /nsx/whatsnew/news/{id}/{revision}/tile.png", s.serveNewsImage)
 	compat.RegisterDiscoveryResources(mux, cfg.TrophyResourceKey, cfg.MatchingResourceKey, cfg.TrophyServiceHost)
 	if cfg.NativeTicketKeyPath != "" {
 		signer, err := compat.LoadNativeTicketSigner(cfg.NativeTicketKeyPath)

@@ -1172,17 +1172,24 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 			t.Fatal("draft appeared in XMB feed")
 		}
 		save("PUT", edit, "published", nil, 200)
-		if text := get(feed, 200).Body.String(); !strings.Contains(text, article) || !strings.Contains(text, "Grand Theft Auto V") {
+		text := get(feed, 200).Body.String()
+		if !strings.Contains(text, article) || !strings.Contains(text, "Grand Theft Auto V") {
 			t.Fatal("published article or built-in tile missing from feed")
+		}
+		_, imagePath, ok := strings.Cut(text, article+"/")
+		revision, _, suffix := strings.Cut(imagePath, "/tile.png</url>")
+		if !ok || !suffix {
+			t.Fatal("published tile has no PNG URL")
 		}
 		if text := get(article, 200).Body.String(); !strings.Contains(text, "&lt;script&gt;") || strings.Contains(text, "<script>") {
 			t.Fatal("article text was not HTML-escaped")
 		}
-		if result := get(article+"/image", 200); result.Header().Get("Content-Type") != "image/png" || !bytes.Equal(result.Body.Bytes(), picture.Bytes()) {
+		if result := get(article+"/"+revision+"/tile.png", 200); result.Header().Get("Content-Type") != "image/png" || !bytes.Equal(result.Body.Bytes(), picture.Bytes()) {
 			t.Fatal("published image did not match upload")
 		}
 		save("PUT", edit, "draft", nil, 200)
 		get(article, 404)
+		get(article+"/"+revision+"/tile.png", 404)
 		if strings.Contains(get(feed, 200).Body.String(), article) {
 			t.Fatal("unpublished article remained in XMB feed")
 		}
