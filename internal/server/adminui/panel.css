@@ -53,6 +53,7 @@ a { color: var(--accent); }
 .avatar img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
 .player-meta, #metrics-status { color: var(--muted); font-size: .88rem; }
 .player-online { color: #136840; font-weight: 650; }
+.player-plus { display: inline-block; margin-inline-start: .5rem; padding: .15rem .45rem; border-radius: .45rem; vertical-align: middle; background: #ffdf80; color: #573400; font-size: .72rem; white-space: nowrap; }
 .plus-badge { display: block; margin-top: .65rem; }
 .plus-badge[aria-pressed="true"] { color: #754500; background: #fff1c2; }
 .metrics strong { font-size: 1.32rem; }

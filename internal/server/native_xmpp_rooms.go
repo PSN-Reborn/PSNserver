@@ -38,6 +38,17 @@ func (r *nativeRoomRegistry) connect(peer *nativeRoomPeer, jid string) {
 	r.peers[peer] = struct{}{}
 }
 
+func (r *nativeRoomRegistry) connected(accountID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for peer := range r.peers {
+		if peer.identity.AccountID == accountID {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *nativeRoomRegistry) reserve(owner net.Conn, jid string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

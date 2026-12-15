@@ -69,6 +69,13 @@ function showPlayerPresence(element, player) {
     element.className = player.online ? "player-online" : "player-meta";
 }
 
+function showPlayerPlus(card, enabled) {
+    card.querySelector(".player-plus").hidden = !enabled;
+    const button = card.querySelector(".plus-badge");
+    button.textContent = enabled ? "Снять значок Plus" : "Выдать значок Plus";
+    button.setAttribute("aria-pressed", String(enabled));
+}
+
 function control(form, name, label, options) {
     const wrapper = node("label", label);
     const input = document.createElement(options ? "select" : "input");
@@ -129,21 +136,27 @@ function render(item) {
             const presence = node("p", "");
             presence.dataset.playerPresence = item.id;
             showPlayerPresence(presence, item);
-            profile.append(node("h2", item.online_id), node("p", item.display_name), presence);
+            const name = node("h2", item.online_id);
+            const plus = node("span", "+ Plus");
+            plus.className = "player-plus";
+            name.append(plus);
+            profile.append(name, node("p", item.display_name), presence);
             header.append(avatar, profile);
             const status = {active: "Активен", suspended: "Приостановлен", banned: "Заблокирован"};
             card.append(header, node("p", `${status[item.status] ?? item.status}${item.administrator ? " · администратор" : ""} · Регистрация: ${formatDate(item.created_at)}`), node("code", item.id));
-            const badge = node("button", item.plus_badge ? "Значок Plus включён" : "Значок Plus выключен");
+            const badge = node("button", "");
             badge.className = "plus-badge";
-            badge.setAttribute("aria-pressed", String(item.plus_badge));
             badge.addEventListener("click", run(async () => {
+                const enabled = badge.getAttribute("aria-pressed") !== "true";
                 badge.disabled = true;
                 try {
-                    await api(`/v1/admin/users/${item.id}/plus-badge`, "PATCH", {enabled: !item.plus_badge});
+                    await api(`/v1/admin/users/${item.id}/plus-badge`, "PATCH", {enabled});
+                    showPlayerPlus(card, enabled);
                     if (section === "users" && token) await load();
                 } finally { badge.disabled = false; }
             }));
             card.append(badge);
+            showPlayerPlus(card, item.plus_badge);
             if (!item.administrator) actionForm(card, "Статус", {active: "Активен", suspended: "Приостановлен", banned: "Заблокирован"}, (status, reason) => api(`/v1/admin/users/${item.id}/status`, "PATCH", {status, reason}));
             break;
         }
@@ -212,7 +225,10 @@ function schedulePlayerRefresh(path, version) {
             const players = new Map(items.map((player) => [player.id, player]));
             for (const element of byId("results").querySelectorAll("[data-player-presence]")) {
                 const player = players.get(element.dataset.playerPresence);
-                if (player) showPlayerPresence(element, player);
+                if (player) {
+                    showPlayerPresence(element, player);
+                    showPlayerPlus(element.closest("article"), player.plus_badge);
+                }
             }
         } catch {
             // Keep the last visible status during a temporary connection failure.
@@ -268,7 +284,7 @@ function drawTrend(id, points) {
 }
 
 function startMonitor() {
-    const session = {cpu: [], memory: [], previous: null};
+    const session = {cpu: [], memory: []};
     monitorSession = session;
     byId("metrics-status").textContent = "Подключение…";
     byId("cpu-value").textContent = byId("memory-value").textContent = "—";
@@ -279,24 +295,16 @@ function startMonitor() {
         try {
             const data = await api("/v1/admin/metrics");
             if (monitorSession !== session) return;
-            const {cpu, memory} = data;
-            let usage = null;
-            if (cpu && session.previous) {
-                const total = cpu.total_ticks - session.previous.total_ticks;
-                const idle = cpu.idle_ticks - session.previous.idle_ticks;
-                if (total > 0 && idle >= 0 && idle <= total) usage = (total - idle) * 100 / total;
-            }
-            session.previous = cpu;
-            byId("cpu-value").textContent = usage === null ? (cpu ? "Замер…" : "Недоступно") : `${Math.round(usage)} %`;
+            const {cpu_percent: usage, memory} = data;
+            byId("cpu-value").textContent = Number.isFinite(usage) ? `${usage.toLocaleString("ru-RU", {maximumFractionDigits: 1})} %` : "Недоступно";
             byId("memory-value").textContent = memory ? `${gib(memory.available_bytes)} из ${gib(memory.total_bytes)} ГиБ` : "Недоступно";
-            byId("metrics-status").textContent = cpu || memory ? `Хост · до 5 минут истории · ${formatDate(data.sampled_at)}` : "Метрики хоста недоступны.";
-            session.cpu = [...session.cpu, usage].slice(-60);
+            byId("metrics-status").textContent = Number.isFinite(usage) || memory ? `Хост · последние 60 замеров · ${formatDate(data.sampled_at)}` : "Метрики хоста недоступны.";
+            session.cpu = [...session.cpu, Number.isFinite(usage) ? usage : null].slice(-60);
             session.memory = [...session.memory, memory ? memory.available_bytes * 100 / memory.total_bytes : null].slice(-60);
             drawTrend("cpu-graph", session.cpu);
             drawTrend("memory-graph", session.memory);
         } catch {
             if (monitorSession === session) {
-                session.previous = null;
                 session.cpu = [...session.cpu, null].slice(-60);
                 session.memory = [...session.memory, null].slice(-60);
                 drawTrend("cpu-graph", session.cpu);

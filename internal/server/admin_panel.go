@@ -174,7 +174,8 @@ func (s *server) adminPlayerCard(item json.RawMessage) (json.RawMessage, error) 
 	if player.AvatarURL == "" && s.cfg.NativeAvatarPath != "" {
 		player.AvatarURL = nativeDefaultAvatarPath
 	}
-	player.Online = player.Status == "active" && s.hub.Online(player.ID)
+	// XMB can bind an authenticated PSN connection before advertising availability to Friends.
+	player.Online = player.Status == "active" && (s.hub.Online(player.ID) || s.nativeRooms.connected(player.ID))
 	if player.Online {
 		game := s.nativeGames.get(player.ID)
 		player.Game = game.LocalName

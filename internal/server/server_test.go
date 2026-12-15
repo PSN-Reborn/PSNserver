@@ -1134,6 +1134,11 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	if _, ok := hostMetrics["sampled_at"].(string); !ok {
 		t.Fatal("missing host metrics timestamp")
 	}
+	if _, readable := adminHostCPU(); readable {
+		if cpu, ok := hostMetrics["cpu_percent"].(float64); !ok || cpu < 0 || cpu > 100 {
+			t.Fatalf("invalid host CPU sample: %v", hostMetrics["cpu_percent"])
+		}
+	}
 	request("PATCH", badgePath, adminToken, map[string]bool{}, 400)
 	for _, enabled := range []bool{true, false} {
 		request("PATCH", badgePath, adminToken, map[string]bool{"enabled": enabled}, 204)

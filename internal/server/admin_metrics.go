@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"strconv"
@@ -12,36 +13,63 @@ func (s *server) adminMetrics(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.panelAdmin(w, r); !ok {
 		return
 	}
+	cpu := adminCPUUsage(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"sampled_at": time.Now().UTC(),
-		"cpu":        adminHostCPU(),
-		"memory":     adminHostMemory(),
+		"sampled_at":  time.Now().UTC(),
+		"cpu_percent": cpu,
+		"memory":      adminHostMemory(),
 	})
 }
 
-func adminHostCPU() map[string]uint64 {
+type adminCPUTicks struct{ total, idle uint64 }
+
+func adminCPUUsage(ctx context.Context) *float64 {
+	before, ok := adminHostCPU()
+	if !ok {
+		return nil
+	}
+	timer := time.NewTimer(500 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-timer.C:
+	}
+	after, ok := adminHostCPU()
+	if !ok || after.total <= before.total || after.idle < before.idle {
+		return nil
+	}
+	total, idle := after.total-before.total, after.idle-before.idle
+	if idle > total {
+		return nil
+	}
+	usage := 100 * float64(total-idle) / float64(total)
+	return &usage
+}
+
+func adminHostCPU() (adminCPUTicks, bool) {
 	data, err := os.ReadFile("/proc/stat")
 	if err != nil {
-		return nil
+		return adminCPUTicks{}, false
 	}
 	line, _, _ := strings.Cut(string(data), "\n")
 	fields := strings.Fields(line)
 	if len(fields) < 9 || fields[0] != "cpu" {
-		return nil
+		return adminCPUTicks{}, false
 	}
 	var total, idle uint64
 	// guest and guest_nice are already included in user and nice.
 	for i, field := range fields[1:9] {
 		value, err := strconv.ParseUint(field, 10, 64)
 		if err != nil {
-			return nil
+			return adminCPUTicks{}, false
 		}
 		total += value
 		if i == 3 || i == 4 {
 			idle += value
 		}
 	}
-	return map[string]uint64{"total_ticks": total, "idle_ticks": idle}
+	return adminCPUTicks{total: total, idle: idle}, true
 }
 
 func adminHostMemory() map[string]uint64 {
