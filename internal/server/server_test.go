@@ -650,7 +650,7 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			t.Fatalf("native trophy summary: %d %s", summary.Code, summary.Body.String())
 		}
 		for _, page := range []struct{ start, want string }{
-			{"1", `<list><info npcommid="` + nativeGame + `"><last-updated>`},
+			{"1", `<list><info npcommid="` + nativeGame + `"><last-updated>2025-01-01T00:00:00Z</last-updated><types bronze="1"`},
 			{"2", `<list></list>`},
 		} {
 			body := `<nptrophy><ticket>` + base64.StdEncoding.EncodeToString(ticket.Body.Bytes()) + `</ticket><start>` + page.start + `</start><max>1</max></nptrophy>`

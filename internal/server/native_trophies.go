@@ -46,6 +46,12 @@ type nativeTrophyLevel struct {
 	Next   int `xml:"next,attr"`
 }
 
+type nativeTrophyTitle struct {
+	Game    string             `xml:"npcommid,attr"`
+	Updated time.Time          `xml:"last-updated"`
+	Counts  nativeTrophyCounts `xml:"types"`
+}
+
 const nativeVisibleTrophyAccount = `WITH viewer AS (
 	SELECT id FROM users WHERE id=$1 AND account_epoch=$2 AND online_id=$3 AND status='active'
 ), target AS (
@@ -94,21 +100,23 @@ func (s *server) nativeTrophyRead(w http.ResponseWriter, r *http.Request, signer
 	}
 	var active, visible bool
 	var counts nativeTrophyCounts
-	var titles []string
-	var updated []time.Time
+	var titles []nativeTrophyTitle
 	err := s.db.QueryRow(r.Context(), nativeVisibleTrophyAccount+`, unlocks AS (
 		SELECT u.game_id,d.grade,u.unlocked_at FROM target t JOIN trophy_unlocks u ON u.user_id=t.id
 		JOIN trophy_definitions d USING (game_id,trophy_id)
 		WHERE u.game_id ~ '^NPWR[0-9]{5}_[0-9]{2}$' AND u.trophy_id<1024
 	), page AS (
-		SELECT game_id,max(unlocked_at) AS updated FROM unlocks WHERE $5
+		SELECT game_id AS "Game",max(unlocked_at) AS "Updated",jsonb_build_object(
+			'bronze', count(*) FILTER (WHERE grade='bronze'), 'silver', count(*) FILTER (WHERE grade='silver'),
+			'gold', count(*) FILTER (WHERE grade='gold'), 'platinum', count(*) FILTER (WHERE grade='platinum')
+		) AS "Counts" FROM unlocks WHERE $5
 		GROUP BY game_id ORDER BY game_id LIMIT $6 OFFSET $7
 	) SELECT EXISTS (SELECT 1 FROM viewer), EXISTS (SELECT 1 FROM target),
 		count(*) FILTER (WHERE d.grade='bronze'), count(*) FILTER (WHERE d.grade='silver'),
 		count(*) FILTER (WHERE d.grade='gold'), count(*) FILTER (WHERE d.grade='platinum'),
-		ARRAY(SELECT game_id FROM page ORDER BY game_id), ARRAY(SELECT updated FROM page ORDER BY game_id)
+		COALESCE((SELECT jsonb_agg(page ORDER BY page."Game") FROM page), '[]'::jsonb)
 	FROM unlocks d`, id.AccountID, id.Epoch, id.OnlineID, strings.ToLower(target), titleList, limit, start).
-		Scan(&active, &visible, &counts.Bronze, &counts.Silver, &counts.Gold, &counts.Platinum, &titles, &updated)
+		Scan(&active, &visible, &counts.Bronze, &counts.Silver, &counts.Gold, &counts.Platinum, &titles)
 	if err != nil {
 		http.Error(w, "trophy service unavailable", http.StatusServiceUnavailable)
 		return
@@ -122,22 +130,14 @@ func (s *server) nativeTrophyRead(w http.ResponseWriter, r *http.Request, signer
 		return
 	}
 	if route != "get_multi_user_info_privacy" {
-		type trophyTitle struct {
-			Game    string `xml:"npcommid,attr"`
-			Updated string `xml:"last-updated"`
-		}
-		type trophyTitleList struct {
-			Titles []trophyTitle `xml:"info"`
-		}
-		var list trophyTitleList
-		for i, game := range titles {
-			list.Titles = append(list.Titles, trophyTitle{Game: game, Updated: updated[i].UTC().Format(time.RFC3339)})
+		for i := range titles {
+			titles[i].Updated = titles[i].Updated.UTC().Truncate(time.Second)
 		}
 		writeNativeXML(w, struct {
-			XMLName xml.Name        `xml:"nptrophy"`
-			Result  string          `xml:"result,attr"`
-			List    trophyTitleList `xml:"list"`
-		}{Result: "00", List: list})
+			XMLName xml.Name            `xml:"nptrophy"`
+			Result  string              `xml:"result,attr"`
+			Titles  []nativeTrophyTitle `xml:"list>info"`
+		}{Result: "00", Titles: titles})
 		return
 	}
 	points := counts.Bronze*15 + counts.Silver*30 + counts.Gold*90 + counts.Platinum*180
