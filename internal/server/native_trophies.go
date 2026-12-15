@@ -46,6 +46,17 @@ type nativeTrophyLevel struct {
 	Next   int `xml:"next,attr"`
 }
 
+const nativeVisibleTrophyAccount = `WITH viewer AS (
+	SELECT id FROM users WHERE id=$1 AND account_epoch=$2 AND online_id=$3 AND status='active'
+), target AS (
+	SELECT u.id FROM users u JOIN profiles p ON p.user_id=u.id CROSS JOIN viewer v
+	WHERE u.online_id_normalized=$4 AND u.status='active'
+	AND (u.id=v.id OR p.privacy='public' OR (p.privacy='friends' AND EXISTS (
+		SELECT 1 FROM friendships f WHERE f.user_id=v.id AND f.friend_id=u.id
+	))) AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE
+		(b.blocker_id=v.id AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=v.id))
+)`
+
 func (s *server) nativeTrophyRead(w http.ResponseWriter, r *http.Request, signer *compat.NativeTicketSigner, route string) {
 	request, id, ok := readNativeTicket(w, r, signer)
 	if !ok {
@@ -77,20 +88,15 @@ func (s *server) nativeTrophyRead(w http.ResponseWriter, r *http.Request, signer
 			return
 		}
 	}
+	if route == "get_trophies_privacy" {
+		s.nativeTrophyDetails(w, r, request, id, strings.ToLower(target))
+		return
+	}
 	var active, visible bool
 	var counts nativeTrophyCounts
 	var titles []string
 	var updated []time.Time
-	err := s.db.QueryRow(r.Context(), `WITH viewer AS (
-		SELECT id FROM users WHERE id=$1 AND account_epoch=$2 AND online_id=$3 AND status='active'
-	), target AS (
-		SELECT u.id FROM users u JOIN profiles p ON p.user_id=u.id CROSS JOIN viewer v
-		WHERE u.online_id_normalized=$4 AND u.status='active'
-		AND (u.id=v.id OR p.privacy='public' OR (p.privacy='friends' AND EXISTS (
-			SELECT 1 FROM friendships f WHERE f.user_id=v.id AND f.friend_id=u.id
-		))) AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE
-			(b.blocker_id=v.id AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=v.id))
-	), unlocks AS (
+	err := s.db.QueryRow(r.Context(), nativeVisibleTrophyAccount+`, unlocks AS (
 		SELECT u.game_id,d.grade,u.unlocked_at FROM target t JOIN trophy_unlocks u ON u.user_id=t.id
 		JOIN trophy_definitions d USING (game_id,trophy_id)
 		WHERE u.game_id ~ '^NPWR[0-9]{5}_[0-9]{2}$' AND u.trophy_id<1024
@@ -146,6 +152,86 @@ func (s *server) nativeTrophyRead(w http.ResponseWriter, r *http.Request, signer
 		Result  string   `xml:"result,attr"`
 		Info    summary  `xml:"list>info"`
 	}{Result: "00", Info: summary{JID: request.JID, Points: points, Level: legacyTrophyLevel(points), Counts: counts}})
+}
+
+func (s *server) nativeTrophyDetails(w http.ResponseWriter, r *http.Request, request nativeXMLRequest, id compat.TicketIdentity, target string) {
+	if len(request.Trophies) == 0 || len(request.Trophies) > 64 {
+		http.Error(w, "invalid trophy request", http.StatusBadRequest)
+		return
+	}
+	games := make([]string, 0, len(request.Trophies))
+	for _, set := range request.Trophies {
+		if !nativeTrophyGame.MatchString(set.Game) || slices.Contains(games, set.Game) {
+			http.Error(w, "invalid trophy set", http.StatusBadRequest)
+			return
+		}
+		games = append(games, set.Game)
+	}
+	type title struct {
+		nativeTrophySet
+		Counts nativeTrophyCounts `xml:"types"`
+	}
+	expected := make(map[string]*title, len(games))
+	result := struct {
+		XMLName xml.Name `xml:"nptrophy"`
+		Result  string   `xml:"result,attr"`
+		Titles  []*title `xml:"list>info"`
+	}{Result: "00"}
+	for _, game := range games {
+		t := &title{nativeTrophySet: nativeTrophySet{Game: game, Updated: time.Unix(0, 0).UTC().Format(time.RFC3339)}}
+		expected[game] = t
+		result.Titles = append(result.Titles, t)
+	}
+	rows, err := s.db.Query(r.Context(), nativeVisibleTrophyAccount+`
+	SELECT EXISTS (SELECT 1 FROM viewer), t.id IS NOT NULL, u.game_id, u.trophy_id, d.grade, u.unlocked_at
+	FROM (SELECT 1) AS base LEFT JOIN target t ON true
+	LEFT JOIN trophy_unlocks u ON u.user_id=t.id AND u.game_id=ANY($5) AND u.trophy_id<1024
+	LEFT JOIN trophy_definitions d USING (game_id,trophy_id)
+	ORDER BY u.game_id,u.unlocked_at,u.trophy_id`, id.AccountID, id.Epoch, id.OnlineID, target, games)
+	if err != nil {
+		http.Error(w, "trophy service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var active, visible bool
+		var game, grade *string
+		var trophyID *int
+		var unlockedAt *time.Time
+		if err := rows.Scan(&active, &visible, &game, &trophyID, &grade, &unlockedAt); err != nil {
+			http.Error(w, "trophy service unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if !active {
+			http.Error(w, "invalid ticket", http.StatusUnauthorized)
+			return
+		}
+		if !visible {
+			http.NotFound(w, r)
+			return
+		}
+		if game == nil {
+			continue
+		}
+		t := expected[*game]
+		t.Updated = unlockedAt.UTC().Format(time.RFC3339)
+		t.Entries = append(t.Entries, nativeTrophy{ID: *trophyID + 1, Grade: strconv.Itoa(slices.Index(nativeTrophyGrades[:], *grade)), Timestamp: t.Updated})
+		switch *grade {
+		case "bronze":
+			t.Counts.Bronze++
+		case "silver":
+			t.Counts.Silver++
+		case "gold":
+			t.Counts.Gold++
+		case "platinum":
+			t.Counts.Platinum++
+		}
+	}
+	if rows.Err() != nil {
+		http.Error(w, "trophy service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeNativeXML(w, result)
 }
 
 func legacyTrophyLevel(points int) nativeTrophyLevel {

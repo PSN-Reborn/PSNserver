@@ -659,11 +659,19 @@ func TestAccountSessionLifecycle(t *testing.T) {
 				t.Fatalf("native trophy page starting at %s: %d %s", page.start, titles.Code, titles.Body.String())
 			}
 		}
+		detailsBody := `<nptrophy><ticket>` + base64.StdEncoding.EncodeToString(ticket.Body.Bytes()) + `</ticket><list><info npcommid="` + nativeGame + `"><target>00000000000000000000000000000000</target></info></list></nptrophy>`
+		details := post("/trophy/sec/get_trophies_privacy", "text/xml", detailsBody, true)
+		if details.Code != http.StatusOK || !strings.Contains(details.Body.String(), unlock) || !strings.Contains(details.Body.String(), `bronze="1"`) {
+			t.Fatalf("native trophy details: %d %s", details.Code, details.Body.String())
+		}
 		if _, err := pool.Exec(ctx, `UPDATE users SET account_epoch=account_epoch+1 WHERE id=$1`, registered["id"]); err != nil {
 			t.Fatal(err)
 		}
 		if result := readProfile(ticket.Body.Bytes()); result.Code != 401 {
 			t.Fatalf("revoked ticket accepted: %d", result.Code)
+		}
+		if details := post("/trophy/sec/get_trophies_privacy", "text/xml", detailsBody, true); details.Code != http.StatusUnauthorized {
+			t.Fatalf("revoked trophy ticket accepted: %d", details.Code)
 		}
 	})
 	request("POST", "/v1/auth/register", "", account, 409)

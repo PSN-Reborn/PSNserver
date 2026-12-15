@@ -118,7 +118,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 		mux.HandleFunc("POST /trophy/sec/sync_trophies", func(w http.ResponseWriter, r *http.Request) {
 			s.nativeSyncTrophies(w, r, signer)
 		})
-		for _, route := range []string{"get_multi_user_info_privacy", "get_title_list_privacy", "get_modified_title_privacy", "get_latest_trophies_privacy"} {
+		for _, route := range []string{"get_multi_user_info_privacy", "get_title_list_privacy", "get_modified_title_privacy", "get_latest_trophies_privacy", "get_trophies_privacy"} {
 			mux.HandleFunc("POST /trophy/sec/"+route, func(w http.ResponseWriter, r *http.Request) {
 				s.nativeTrophyRead(w, r, signer, route)
 			})
