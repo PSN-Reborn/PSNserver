@@ -35,6 +35,7 @@ type Config struct {
 	MatchingAgentHost     string
 	MatchingAgentPort     uint16
 	RankingResourceKey    []byte
+	RankingServiceHost    string
 	ReportResourceKey     []byte
 }
 
@@ -54,6 +55,7 @@ func Load() (Config, error) {
 		NativeProfileHost:   envOr("PSN_NATIVE_PROFILE_HOST", "psn.lcereborn.xyz"),
 		NativeAvatarPath:    os.Getenv("PSN_NATIVE_AVATAR_PATH"),
 		TrophyServiceHost:   os.Getenv("PSN_TROPHY_SERVICE_HOST"),
+		RankingServiceHost:  os.Getenv("PSN_RANKING_SERVICE_HOST"),
 	}
 	if net.ParseIP(c.NativeProfileHost) != nil || !validDNSName(c.NativeProfileHost) {
 		return Config{}, errors.New("PSN_NATIVE_PROFILE_HOST must be a DNS hostname")
@@ -85,6 +87,14 @@ func Load() (Config, error) {
 			return Config{}, errors.New("PSN_MATCHING_AGENT_ADDR requires PSN_MATCHING_RESOURCE_KEY")
 		}
 		c.MatchingAgentHost, c.MatchingAgentPort = host, uint16(number)
+	}
+	if host := c.RankingServiceHost; host != "" {
+		if !validDNSName(host) || net.ParseIP(host) != nil {
+			return Config{}, errors.New("PSN_RANKING_SERVICE_HOST must be a DNS hostname")
+		}
+		if len(c.RankingResourceKey) == 0 {
+			return Config{}, errors.New("PSN_RANKING_SERVICE_HOST requires PSN_RANKING_RESOURCE_KEY")
+		}
 	}
 	if c.DatabaseURL == "" {
 		return Config{}, errors.New("PSN_DATABASE_URL is required")

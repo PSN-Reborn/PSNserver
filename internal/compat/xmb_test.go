@@ -67,7 +67,7 @@ func TestRankingDiscovery(t *testing.T) {
 	const document = `<?xml version="1.0" encoding="UTF-8"?><ranking status="maintenance" titleid="NPWR05636_00"/>`
 	key := []byte("ranking-test-key-123")
 	mux := http.NewServeMux()
-	RegisterRankingDiscovery(mux, key)
+	RegisterRankingDiscovery(mux, "", key)
 	response := httptest.NewRecorder()
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 	if response.Code != http.StatusOK || response.Body.String() != string(signResource([]byte(document), key)) {
@@ -79,11 +79,25 @@ func TestRankingDiscovery(t *testing.T) {
 		t.Fatalf("mismatched ranking resource: HTTP %d", response.Code)
 	}
 	mux = http.NewServeMux()
-	RegisterRankingDiscovery(mux, nil)
+	RegisterRankingDiscovery(mux, "", nil)
 	response = httptest.NewRecorder()
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("ranking without key: HTTP %d", response.Code)
+	}
+
+	mux = http.NewServeMux()
+	RegisterRankingDiscovery(mux, "score.example.invalid", key)
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+	alive := `<?xml version="1.0" encoding="UTF-8"?><ranking status="alive" titleid="NPWR05636_00"><record-fqdn>score.example.invalid</record-fqdn><view-fqdn>score.example.invalid</view-fqdn></ranking>`
+	if response.Code != http.StatusOK || response.Body.String() != string(signResource([]byte(alive), key)) {
+		t.Fatalf("ranking with score host: HTTP %d %q", response.Code, response.Body.String())
+	}
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, strings.ReplaceAll(path, "NPWR05636_00", "NPWR00001_00"), nil))
+	if response.Code != http.StatusOK || response.Body.String() != string(signResource([]byte(strings.ReplaceAll(document, "NPWR05636_00", "NPWR00001_00")), key)) {
+		t.Fatalf("ranking for another title: HTTP %d %q", response.Code, response.Body.String())
 	}
 }
 

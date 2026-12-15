@@ -150,15 +150,23 @@ func RegisterReportDiscovery(mux *http.ServeMux, host string, key []byte) {
 	})
 }
 
-func RegisterRankingDiscovery(mux *http.ServeMux, key []byte) {
+func RegisterRankingDiscovery(mux *http.ServeMux, host string, key []byte) {
+	var escapedHost strings.Builder
+	_ = xml.EscapeText(&escapedHost, []byte(host))
 	mux.HandleFunc("GET /np/resource/title/{title}/ranking/{resource}", func(w http.ResponseWriter, r *http.Request) {
 		title := r.PathValue("title")
 		if !matchingTitle.MatchString(title) || r.PathValue("resource") != title+"-ranking.xml" {
 			http.NotFound(w, r)
 			return
 		}
-		// Keep reporting maintenance until score recording and views are routed.
-		writeSignedResource(w, r, key, `<?xml version="1.0" encoding="UTF-8"?><ranking status="maintenance" titleid="`+title+`"/>`)
+		const declaration = `<?xml version="1.0" encoding="UTF-8"?>`
+		document := declaration + `<ranking status="maintenance" titleid="` + title + `"/>`
+		if title == "NPWR05636_00" && host != "" {
+			document = declaration + `<ranking status="alive" titleid="` + title + `">` +
+				`<record-fqdn>` + escapedHost.String() + `</record-fqdn>` +
+				`<view-fqdn>` + escapedHost.String() + `</view-fqdn></ranking>`
+		}
+		writeSignedResource(w, r, key, document)
 	})
 }
 
