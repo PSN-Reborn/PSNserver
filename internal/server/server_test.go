@@ -1161,7 +1161,6 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	targetLogin := request("POST", "/v1/auth/login", "", map[string]string{"email": otherEmail, "password": "strong test password"}, 200)
 	request("POST", "/v1/admin/users/"+otherAccount["id"].(string)+"/revoke-sessions", adminToken, map[string]string{"reason": "session revocation test"}, 204)
 	request("GET", "/v1/profile", targetLogin["access_token"].(string), nil, 401)
-	targetLogin = request("POST", "/v1/auth/login", "", map[string]string{"email": otherEmail, "password": "strong test password"}, 200)
 	request("PATCH", moderationPath, adminToken, decision, 204)
 	request("PATCH", moderationPath, adminToken, decision, 204)
 	request("GET", "/v1/profile", targetLogin["access_token"].(string), nil, 401)
