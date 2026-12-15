@@ -1130,6 +1130,12 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	request("GET", "/v1/admin/panel/sessions", adminToken, nil, 403)
 	request("GET", "/v1/admin/rooms", "", nil, 401)
 	request("GET", "/v1/admin/rooms", adminToken, nil, 403)
+	request("GET", "/v1/admin/service-probes", "", nil, 401)
+	request("GET", "/v1/admin/service-probes", adminToken, nil, 403)
+	maintenancePath := "/v1/admin/games/NPWR05636_00/maintenance"
+	maintenanceInput := map[string]any{"service": "matching", "enabled": true, "reason": "integration maintenance"}
+	request("PATCH", maintenancePath, "", maintenanceInput, 401)
+	request("PATCH", maintenancePath, adminToken, maintenanceInput, 403)
 	badgePath := "/v1/admin/users/" + otherAccount["id"].(string) + "/plus-badge"
 	request("PATCH", badgePath, adminToken, map[string]bool{"enabled": true}, 403)
 	moderationPath := "/v1/admin/users/" + otherAccount["id"].(string) + "/status"
@@ -1139,6 +1145,7 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 		t.Fatal(err)
 	}
 	hostMetrics := request("GET", "/v1/admin/metrics", adminToken, nil, 200)
+	request("GET", "/v1/admin/panel/sessions", adminToken, nil, 200)
 	operations := request("GET", "/v1/admin/operations", adminToken, nil, 200)
 	if operations["database"] != "reachable" || operations["games"] == nil || operations["build"] == nil {
 		t.Fatal("missing operations metadata")
@@ -1182,6 +1189,10 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	}
 	request("PUT", clientPath, adminToken, clientConfig, 409)
 	request("DELETE", clientPath, adminToken, nil, 204)
+	var oauthAudited int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM admin_audit WHERE actor_id=$1 AND reason=$2 AND action IN ('oauth.create','oauth.delete')`, registered["id"], "managed-"+id).Scan(&oauthAudited); err != nil || oauthAudited != 2 {
+		t.Fatalf("expected OAuth creation/deletion audit, got %d: %v", oauthAudited, err)
+	}
 	for _, section := range []string{"overview", "users", "reports", "audit", "oauth", "news"} {
 		request("GET", "/v1/admin/panel/"+section, adminToken, nil, 200)
 	}

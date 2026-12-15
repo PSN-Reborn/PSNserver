@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -13,6 +14,15 @@ import (
 type requestMetrics struct {
 	completed [6]atomic.Uint64
 	inFlight  atomic.Int64
+	mu        sync.Mutex
+	errors    []adminRequestError
+}
+
+type adminRequestError struct {
+	At       time.Time `json:"at"`
+	Route    string    `json:"route"`
+	Status   int       `json:"status"`
+	Duration int64     `json:"duration_ms"`
 }
 
 type monitoredResponse struct {
@@ -52,6 +62,18 @@ func (m *requestMetrics) observe(logger *slog.Logger, handler http.Handler) http
 			m.completed[class].Add(1)
 		}
 		logger.Debug("request completed", "route", r.Pattern, "status", response.status, "duration_ms", time.Since(start).Milliseconds())
+		if response.status >= 400 {
+			route := r.Pattern
+			if route == "" {
+				route = "unmatched"
+			}
+			m.mu.Lock()
+			m.errors = append(m.errors, adminRequestError{time.Now().UTC(), route, response.status, time.Since(start).Milliseconds()})
+			if len(m.errors) > 100 {
+				m.errors = m.errors[len(m.errors)-100:]
+			}
+			m.mu.Unlock()
+		}
 	})
 }
 

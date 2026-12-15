@@ -80,7 +80,9 @@ func (s *server) manageOAuthClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodDelete {
-		if _, err := tx.Exec(ctx, `DELETE FROM oauth_clients WHERE client_id=$1`, clientID); err != nil || tx.Commit(ctx) != nil {
+		_, err = tx.Exec(ctx, `WITH removed AS (DELETE FROM oauth_clients WHERE client_id=$1 RETURNING client_id)
+			INSERT INTO admin_audit(actor_id,action,reason) SELECT $2,'oauth.delete',client_id FROM removed`, clientID, actor)
+		if err != nil || tx.Commit(ctx) != nil {
 			writeError(w, http.StatusInternalServerError, "could not remove client")
 			return
 		}
@@ -106,7 +108,8 @@ func (s *server) manageOAuthClient(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "client ID already registered")
 		return
 	}
-	if err := tx.Commit(ctx); err != nil {
+	_, err = tx.Exec(ctx, `INSERT INTO admin_audit(actor_id,action,reason) VALUES($1,'oauth.create',$2)`, actor, clientID)
+	if err != nil || tx.Commit(ctx) != nil {
 		writeError(w, http.StatusInternalServerError, "could not register client")
 		return
 	}

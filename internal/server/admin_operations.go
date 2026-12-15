@@ -1,6 +1,9 @@
 package server
 
 import (
+	"context"
+	"fmt"
+	"net"
 	"net/http"
 	"runtime"
 	"runtime/debug"
@@ -63,6 +66,9 @@ func (s *server) adminOperations(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 	revision := "unknown"
+	s.requestMetrics.mu.Lock()
+	recentErrors := append([]adminRequestError{}, s.requestMetrics.errors...)
+	s.requestMetrics.mu.Unlock()
 	modified := false
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, setting := range info.Settings {
@@ -81,5 +87,29 @@ func (s *server) adminOperations(w http.ResponseWriter, r *http.Request) {
 		"matching_host": s.cfg.MatchingAgentHost, "matching_port": s.cfg.MatchingAgentPort,
 		"ranking_host": s.cfg.RankingServiceHost, "xmpp_configured": s.cfg.NativeXMPPAddr != "",
 		"rooms": nil, "leaderboards": nil,
+		"recent_errors": recentErrors,
 	})
+}
+
+func (s *server) adminServiceProbes(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.panelAdmin(w, r); !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	checks := map[string]string{}
+	for name, address := range map[string]string{"XMPP": s.cfg.NativeXMPPAddr, "Matching2": net.JoinHostPort(s.cfg.MatchingAgentHost, fmt.Sprint(s.cfg.MatchingAgentPort)), "Ranking": net.JoinHostPort(s.cfg.RankingServiceHost, "443")} {
+		if (name == "Matching2" && s.cfg.MatchingAgentHost == "") || (name == "Ranking" && s.cfg.RankingServiceHost == "") || address == "" {
+			checks[name] = "not_configured"
+			continue
+		}
+		connection, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", address)
+		if err != nil {
+			checks[name] = "unreachable"
+		} else {
+			checks[name] = "tcp_connected"
+			connection.Close()
+		}
+	}
+	writeJSON(w, 200, map[string]any{"checks": checks, "sampled_at": time.Now().UTC(), "scope": "TCP connectivity only; not TLS or game protocol validation"})
 }

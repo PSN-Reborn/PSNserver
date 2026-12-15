@@ -26,6 +26,7 @@ func (s *server) registerAdminPanel(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/admin/panel/{section}", s.adminPanelData)
 	mux.HandleFunc("GET /v1/admin/metrics", s.adminMetrics)
 	mux.HandleFunc("GET /v1/admin/operations", s.adminOperations)
+	mux.HandleFunc("GET /v1/admin/service-probes", s.adminServiceProbes)
 	mux.HandleFunc("GET /v1/admin/leaderboards", s.adminLeaderboards)
 	mux.HandleFunc("GET /v1/admin/rooms", s.adminGameRooms)
 	mux.HandleFunc("PATCH /v1/admin/games/{id}/maintenance", s.adminGameMaintenance)
@@ -86,7 +87,7 @@ func (s *server) adminPanelData(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		query = `SELECT row_to_json(item) FROM (
-			SELECT u.id, u.online_id, u.display_name, u.status, u.administrator, u.created_at,
+			SELECT u.id, u.online_id, u.display_name, u.status, u.suspended_until, u.administrator, u.created_at,
 			       p.native_avatar_id, p.last_online_at, coalesce(p.plus_badge, false) AS plus_badge
 			FROM users u LEFT JOIN profiles p ON p.user_id=u.id
 			WHERE $3='' OR strpos(u.online_id_normalized, lower($3)) > 0 OR strpos(lower(u.display_name), lower($3)) > 0 OR u.id::text=$3
@@ -102,10 +103,17 @@ func (s *server) adminPanelData(w http.ResponseWriter, r *http.Request) {
 			LEFT JOIN users reviewer ON reviewer.id=r.reviewer_id
 			ORDER BY (r.reviewed_at IS NULL) DESC, r.created_at DESC, r.message_id DESC LIMIT $1 OFFSET $2) item`
 	case "audit":
+		target := r.URL.Query().Get("target")
+		if target != "" && !validUserID(target) {
+			writeError(w, 400, "invalid audit target")
+			return
+		}
 		query = `SELECT row_to_json(item) FROM (
 			SELECT coalesce(actor.online_id,'system') AS actor, target.online_id AS target, a.action, a.reason, a.created_at
 			FROM admin_audit a LEFT JOIN users actor ON actor.id=a.actor_id LEFT JOIN users target ON target.id=a.target_id
+			WHERE $3='' OR a.target_id::text=$3
 			ORDER BY a.created_at DESC, a.id DESC LIMIT $1 OFFSET $2) item`
+		args = append(args, target)
 	case "sessions":
 		query = `SELECT row_to_json(item) FROM (
 			SELECT u.online_id, s.client_id, s.created_at, s.last_activity_at, s.expires_at
@@ -163,18 +171,19 @@ func (s *server) adminPanelData(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) adminPlayerCard(item json.RawMessage) (json.RawMessage, error) {
 	var player struct {
-		ID            string     `json:"id"`
-		OnlineID      string     `json:"online_id"`
-		DisplayName   string     `json:"display_name"`
-		Status        string     `json:"status"`
-		Administrator bool       `json:"administrator"`
-		CreatedAt     time.Time  `json:"created_at"`
-		LastOnlineAt  *time.Time `json:"last_online_at"`
-		AvatarID      *int32     `json:"native_avatar_id,omitempty"`
-		AvatarURL     string     `json:"avatar_url,omitempty"`
-		Online        bool       `json:"online"`
-		Game          string     `json:"game,omitempty"`
-		PlusBadge     bool       `json:"plus_badge"`
+		ID             string     `json:"id"`
+		OnlineID       string     `json:"online_id"`
+		DisplayName    string     `json:"display_name"`
+		Status         string     `json:"status"`
+		SuspendedUntil *time.Time `json:"suspended_until"`
+		Administrator  bool       `json:"administrator"`
+		CreatedAt      time.Time  `json:"created_at"`
+		LastOnlineAt   *time.Time `json:"last_online_at"`
+		AvatarID       *int32     `json:"native_avatar_id,omitempty"`
+		AvatarURL      string     `json:"avatar_url,omitempty"`
+		Online         bool       `json:"online"`
+		Game           string     `json:"game,omitempty"`
+		PlusBadge      bool       `json:"plus_badge"`
 	}
 	if err := json.Unmarshal(item, &player); err != nil {
 		return nil, err

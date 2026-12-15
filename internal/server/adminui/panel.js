@@ -161,6 +161,9 @@ function render(item) {
             header.append(avatar, profile);
             const status = {active: "Активен", suspended: "Приостановлен", banned: "Заблокирован"};
             card.append(header, node("p", `${status[item.status] ?? item.status}${item.administrator ? " · администратор" : ""} · Регистрация: ${formatDate(item.created_at)}`), node("code", item.id));
+            if (item.suspended_until) card.append(node("p",`Блокировка до: ${formatDate(item.suspended_until)}`));
+            const history=node("button","История действий");
+            history.addEventListener("click",run(()=>openSection("audit",item.id)));card.append(history);
             const badge = node("button", "");
             badge.className = "plus-badge";
             badge.addEventListener("click", run(async () => {
@@ -302,6 +305,7 @@ async function load() {
         return;
     }
     const params = new URLSearchParams({page, q: query});
+    if (section === "audit" && query) params.set("target",query);
     const path = `/v1/admin/panel/${section}?${params}`;
     const data = await api(path);
     if (version !== loadVersion) return;
@@ -393,6 +397,11 @@ function renderOperations(data) {
         row(card, "Коммит", data.build.revision);
         row(card, "Платформа", `${data.build.platform} · ${data.build.go}`);
         card.append(node("p", `Снимок конфигурации: ${formatDate(data.sampled_at)}${data.build.modified ? " · сборка с локальными изменениями" : ""}`)); results.append(card);
+        const probe=node("button","Проверить TCP-доступность сервисов");
+        probe.addEventListener("click",run(async()=>{probe.disabled=true;try{const result=await api("/v1/admin/service-probes");for(const [name,state] of Object.entries(result.checks))row(card,name,state==="tcp_connected"?"TCP подключён":state==="not_configured"?"Не настроен":"TCP недоступен",state==="tcp_connected");card.append(node("p","TCP-подключение не подтверждает TLS или работу игрового протокола."));}finally{probe.disabled=false}}));card.append(probe);
+        const errors=node("article","");errors.append(node("h2","Последние ошибки HTTP"),node("p","До 100 событий с запуска процесса. Параметры запросов и токены не сохраняются."));
+        for(const error of (data.recent_errors||[]).slice().reverse())errors.append(node("p",`${formatDate(error.at)} · ${error.status} · ${error.route} · ${error.duration_ms} мс`));
+        if(!data.recent_errors?.length)errors.append(node("p","Ошибки не зарегистрированы."));results.append(errors);
     } else {
         const card = node("article", ""); card.className = "empty-state";
         const label = node("span", "ИСТОЧНИК ДАННЫХ НЕ ПОДКЛЮЧЁН"); label.className="eyebrow";
