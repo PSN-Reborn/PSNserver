@@ -13,6 +13,7 @@ let playersTimer;
 const sections = {
     overview: ["Обзор сети", "Сообщество и инфраструктура в одном поле зрения."],
     users: ["Игроки", "Подключения, игровая активность и управление аккаунтами."],
+    sessions: ["Сессии", "Действующие API-сессии. PS3-подключения отображаются в карточках игроков."],
     games: ["Игры и сервисы", "Эффективная конфигурация Discovery. Доступность в игре проверяется отдельно."],
     rooms: ["Комнаты", "Сессии игроков в общих игровых сервисах."],
     leaderboards: ["Лидерборды", "Таблицы результатов и политики записи Score."],
@@ -174,6 +175,23 @@ function render(item) {
             card.append(badge);
             showPlayerPlus(card, item.plus_badge);
             if (!item.administrator) actionForm(card, "Статус", {active: "Активен", suspended: "Приостановлен", banned: "Заблокирован"}, (status, reason) => api(`/v1/admin/users/${item.id}/status`, "PATCH", {status, reason}));
+            if (!item.administrator) {
+                const details=node("details", ""); details.append(node("summary","Временная блокировка и сессии"));
+                const timed=node("form", "");
+                control(timed,"until","Заблокировать до"); timed.elements.until.type="datetime-local";
+                control(timed,"reason","Причина"); timed.append(node("button","Применить срок"));
+                timed.addEventListener("submit",run(async()=>{
+                    const until=new Date(timed.elements.until.value).toISOString();
+                    if (!confirm(`Приостановить аккаунт ${item.online_id} до ${formatDate(until)}? Действующие сессии будут отозваны.`)) return;
+                    await api(`/v1/admin/users/${item.id}/status`,"PATCH",{status:"suspended",reason:timed.elements.reason.value,until}); await load();
+                }));
+                details.append(timed);
+                const revoke=node("form", ""); control(revoke,"reason","Причина отзыва сессий"); revoke.append(node("button","Отозвать все сессии"));
+                revoke.addEventListener("submit",run(async()=>{
+                    if (!confirm(`Отозвать все сессии ${item.online_id}? Для дальнейшего доступа потребуется повторный вход.`)) return;
+                    await api(`/v1/admin/users/${item.id}/revoke-sessions`,"POST",{reason:revoke.elements.reason.value}); notice.textContent="Сессии отозваны. Старые билеты недействительны.";
+                })); details.append(revoke); card.append(details);
+            }
             break;
         }
         case "news": {
@@ -201,7 +219,10 @@ function render(item) {
             break;
         }
         case "audit":
-            card.append(node("h2", `${item.target}: ${item.previous_status} → ${item.status}`), node("p", `${item.actor} · ${item.created_at}`), node("pre", item.reason));
+            card.append(node("h2", `${item.target || "Система"} · ${item.action}`), node("p", `${item.actor} · ${formatDate(item.created_at)}`), node("pre", item.reason));
+            break;
+        case "sessions":
+            card.append(node("h2",item.online_id),node("p",`Клиент: ${item.client_id}`),node("p",`Создана: ${formatDate(item.created_at)} · Активность: ${formatDate(item.last_activity_at)}`),node("p",`Истекает: ${formatDate(item.expires_at)}`));
             break;
         case "oauth": {
             card.append(node("h2", `${item.name} (${item.client_id})`), node("p", `${item.public_client ? "Публичный" : "Конфиденциальный"} · ${item.allowed_scopes.join(" ")}`), node("pre", item.redirect_uris.join("\n")));
@@ -398,6 +419,8 @@ function startMonitor() {
             const {cpu_percent: usage, memory} = data;
             byId("cpu-value").textContent = Number.isFinite(usage) ? `${usage.toLocaleString("ru-RU", {maximumFractionDigits: 1})} %` : "Недоступно";
             byId("memory-value").textContent = memory ? `${gib(memory.available_bytes)} из ${gib(memory.total_bytes)} ГиБ` : "Недоступно";
+            byId("disk-value").textContent = data.disk ? `${gib(data.disk.available_bytes)} / ${gib(data.disk.total_bytes)} ГиБ` : "Недоступно";
+            byId("errors-value").textContent = data.http ? `${data.http.client_errors} / ${data.http.server_errors}` : "Недоступно";
             byId("metrics-status").textContent = Number.isFinite(usage) || memory ? `Хост · последние 60 замеров · ${formatDate(data.sampled_at)}` : "Метрики хоста недоступны.";
             session.cpu = [...session.cpu, Number.isFinite(usage) ? usage : null].slice(-60);
             session.memory = [...session.memory, memory ? memory.available_bytes * 100 / memory.total_bytes : null].slice(-60);

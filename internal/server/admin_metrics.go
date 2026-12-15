@@ -18,6 +18,8 @@ func (s *server) adminMetrics(w http.ResponseWriter, r *http.Request) {
 		"sampled_at":  time.Now().UTC(),
 		"cpu_percent": cpu,
 		"memory":      adminHostMemory(),
+		"disk":        adminHostDisk(),
+		"http":        map[string]any{"in_flight": s.requestMetrics.inFlight.Load(), "client_errors": s.requestMetrics.completed[4].Load(), "server_errors": s.requestMetrics.completed[5].Load(), "scope": "since process start"},
 	})
 }
 

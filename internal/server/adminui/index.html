@@ -34,6 +34,7 @@
             <button data-section="news">Новости</button>
             <span class="nav-label">Система</span>
             <button data-section="diagnostics">Диагностика</button>
+            <button data-section="sessions">Сессии</button>
             <button id="password-toggle" type="button" aria-expanded="false" aria-controls="password">Сменить пароль</button>
         </nav>
         <div class="workspace">
@@ -44,6 +45,8 @@
             <div class="metrics">
                 <article><h3>Загрузка CPU</h3><strong id="cpu-value">—</strong><svg viewBox="0 0 360 96" role="img" aria-label="График загрузки CPU" preserveAspectRatio="none"><path class="scale" d="M0 1H360 M0 48H360 M0 95H360"/><path id="cpu-graph" class="trend"/></svg></article>
                 <article><h3>Доступная память</h3><strong id="memory-value">—</strong><svg viewBox="0 0 360 96" role="img" aria-label="График доли доступной оперативной памяти" preserveAspectRatio="none"><path class="scale" d="M0 1H360 M0 48H360 M0 95H360"/><path id="memory-graph" class="trend"/></svg></article>
+                <article><h3>Доступный диск сервера</h3><strong id="disk-value">—</strong><p>Файловая система рабочего каталога</p></article>
+                <article><h3>Ошибки HTTP с запуска</h3><strong id="errors-value">—</strong><p>Ответы 4xx / 5xx</p></article>
             </div>
         </section>
         <form id="password" method="post" hidden>

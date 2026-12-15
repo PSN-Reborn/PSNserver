@@ -27,6 +27,7 @@ func (s *server) registerAdminPanel(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/admin/metrics", s.adminMetrics)
 	mux.HandleFunc("GET /v1/admin/operations", s.adminOperations)
 	mux.HandleFunc("GET /v1/admin/leaderboards", s.adminLeaderboards)
+	mux.HandleFunc("POST /v1/admin/users/{id}/revoke-sessions", s.adminRevokeSessions)
 	mux.HandleFunc("PATCH /v1/admin/users/{id}/plus-badge", s.adminPlusBadge)
 	mux.HandleFunc("PATCH /v1/admin/reports/{id}", s.adminReviewReport)
 	mux.HandleFunc("POST /v1/admin/news", s.adminSaveNews)
@@ -100,9 +101,15 @@ func (s *server) adminPanelData(w http.ResponseWriter, r *http.Request) {
 			ORDER BY (r.reviewed_at IS NULL) DESC, r.created_at DESC, r.message_id DESC LIMIT $1 OFFSET $2) item`
 	case "audit":
 		query = `SELECT row_to_json(item) FROM (
-			SELECT actor.online_id AS actor, target.online_id AS target, a.previous_status, a.status, a.reason, a.created_at
-			FROM moderation_actions a JOIN users actor ON actor.id=a.actor_id JOIN users target ON target.id=a.target_id
+			SELECT coalesce(actor.online_id,'system') AS actor, target.online_id AS target, a.action, a.reason, a.created_at
+			FROM admin_audit a LEFT JOIN users actor ON actor.id=a.actor_id LEFT JOIN users target ON target.id=a.target_id
 			ORDER BY a.created_at DESC, a.id DESC LIMIT $1 OFFSET $2) item`
+	case "sessions":
+		query = `SELECT row_to_json(item) FROM (
+			SELECT u.online_id, s.client_id, s.created_at, s.last_activity_at, s.expires_at
+			FROM sessions s JOIN users u ON u.id=s.user_id
+			WHERE s.revoked_at IS NULL AND s.expires_at>now() AND u.status='active'
+			ORDER BY s.last_activity_at DESC,s.id LIMIT $1 OFFSET $2) item`
 	case "oauth":
 		query = `SELECT row_to_json(item) FROM (
 			SELECT client_id, name, redirect_uris, allowed_scopes, public_client FROM oauth_clients
@@ -209,7 +216,10 @@ func (s *server) adminPlusBadge(w http.ResponseWriter, r *http.Request) {
 	), authorized AS MATERIALIZED (
 		SELECT s.user_id FROM sessions s JOIN administrator a ON a.id=s.user_id
 		WHERE s.token_hash=$2 AND s.oauth_client_id IS NULL AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() FOR UPDATE OF s
-	) UPDATE profiles SET plus_badge=$4, updated_at=now() WHERE user_id=$3 AND EXISTS (SELECT 1 FROM authorized)`,
+	), changed AS (
+		UPDATE profiles SET plus_badge=$4, updated_at=now() WHERE user_id=$3 AND EXISTS (SELECT 1 FROM authorized) RETURNING user_id
+	) INSERT INTO admin_audit(actor_id,target_id,action,reason)
+	SELECT $1,user_id,'profile.plus',CASE WHEN $4 THEN 'Plus enabled' ELSE 'Plus disabled' END FROM changed`,
 		actor, auth.TokenHash(bearer(r)), target, *request.Enabled)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "could not save Plus badge")

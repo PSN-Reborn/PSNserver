@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/PSN-Reborn/PSNserver/internal/auth"
 	"github.com/jackc/pgx/v5"
@@ -18,13 +19,18 @@ func (s *server) moderateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	target := strings.ToLower(r.PathValue("id"))
 	var request struct {
-		Status string `json:"status"`
-		Reason string `json:"reason"`
+		Status string     `json:"status"`
+		Reason string     `json:"reason"`
+		Until  *time.Time `json:"until,omitempty"`
 	}
 	if !decodeJSON(w, r, &request) {
 		return
 	}
 	request.Reason = strings.TrimSpace(request.Reason)
+	if request.Until != nil && (request.Status != "suspended" || !request.Until.After(time.Now()) || request.Until.After(time.Now().Add(366*24*time.Hour))) {
+		writeError(w, http.StatusBadRequest, "invalid suspension expiry")
+		return
+	}
 	if !validUserID(target) || target == actor || request.Reason == "" || len(request.Reason) > 500 ||
 		(request.Status != "active" && request.Status != "suspended" && request.Status != "banned") {
 		writeError(w, http.StatusBadRequest, "invalid moderation request")
@@ -38,6 +44,16 @@ func (s *server) moderateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(context.Background())
 	status, err := moderate(ctx, tx, actor, target, auth.TokenHash(bearer(r)), request.Status, request.Reason)
+	if err == nil && status == http.StatusNoContent {
+		_, err = tx.Exec(ctx, `UPDATE users SET suspended_until=$2 WHERE id=$1`, target, request.Until)
+		if err == nil {
+			reason := request.Reason
+			if request.Until != nil {
+				reason += " · until " + request.Until.UTC().Format(time.RFC3339)
+			}
+			_, err = tx.Exec(ctx, `INSERT INTO admin_audit(actor_id,target_id,action,reason) VALUES($1,$2,$3,$4)`, actor, target, "account."+request.Status, reason)
+		}
+	}
 	if err == nil {
 		err = tx.Commit(ctx)
 	}

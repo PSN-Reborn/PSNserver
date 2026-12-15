@@ -68,6 +68,7 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 		return nil, err
 	}
 	s := &server{db: db, cfg: cfg, logger: logger, passwordSlots: make(chan struct{}, 2), dummyHash: dummyHash, hub: realtime.NewHub(), nativeEvents: realtime.NewHub(), shutdown: shutdown, socketSlots: make(chan struct{}, 256), mail: mailer.SMTP{Address: cfg.SMTPAddress, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.SMTPFrom}}
+	go s.expireSuspensions(shutdown)
 	if s.mail.Address != "" {
 		s.recoveryRequests = make(chan string, 64)
 		go s.runRecoveryMail(shutdown)
