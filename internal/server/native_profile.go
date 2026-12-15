@@ -26,18 +26,25 @@ const nativeDefaultAvatarPath = "/np/resource/basic/ps3-avatar.png"
 
 func nativeStockAvatarURL(id int32) string {
 	const cdn = "https://static-resource.np.community.playstation.net/avatar_m/"
-	// The 4.93 picker mixes publishers in the 2000 series. Keep its gaps
-	// invalid and preserve existing WWS_A selections for shared IDs 1–40.
+	// The picker uses its own IDs, distinct from some CDN filenames.
+	// The 2000 series mixes publishers and includes gaps.
 	switch {
-	case id >= 1 && id <= 40,
-		id >= 2000 && id <= 2013,
+	case id >= 101 && id <= 140:
+		return fmt.Sprintf(cdn+"WWS_A/A%04d_m.png", id-100)
+	case id >= 201 && id <= 240:
+		return fmt.Sprintf(cdn+"WWS_E/E%04d_m.png", id-200)
+	case id >= 301 && id <= 383:
+		return fmt.Sprintf(cdn+"SCEI/I%04d_m.png", id-300)
+	case id >= 1000 && id <= 1009:
+		return fmt.Sprintf(cdn+"3RD/%d_m.png", id+29000)
+	case id >= 2000 && id <= 2013,
 		id >= 2027 && id <= 2029,
 		id == 2031,
 		id >= 2071 && id <= 2082,
 		id >= 2103 && id <= 2105,
 		id >= 2114 && id <= 2119:
 		return fmt.Sprintf(cdn+"WWS_A/A%04d_m.png", id)
-	case id >= 41 && id <= 50,
+	case id >= 1 && id <= 50,
 		id >= 2014 && id <= 2015,
 		id == 2026 || id == 2030,
 		id >= 2032 && id <= 2041,
@@ -50,8 +57,6 @@ func nativeStockAvatarURL(id int32) string {
 		id >= 2096 && id <= 2102,
 		id >= 2106 && id <= 2113:
 		return fmt.Sprintf(cdn+"WWS_E/E%04d_m.png", id)
-	case id >= 301 && id <= 383:
-		return fmt.Sprintf(cdn+"SCEI/I%04d_m.png", id-300)
 	default:
 		return ""
 	}

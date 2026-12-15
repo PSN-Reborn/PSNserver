@@ -615,7 +615,10 @@ func TestAccountSessionLifecycle(t *testing.T) {
 				t.Fatalf("public profile avatar and card color: %d %s", public.Code, public.Body.String())
 			}
 			for _, avatar := range []struct{ id, path string }{
-				{"1", "WWS_A/A0001_m.png"},
+				{"1", "WWS_J/J0001_m.png"},
+				{"101", "WWS_A/A0001_m.png"},
+				{"201", "WWS_E/E0001_m.png"},
+				{"1007", "3RD/30007_m.png"},
 				{"2000", "WWS_A/A2000_m.png"},
 				{"2117", "WWS_A/A2117_m.png"},
 				{"42", "WWS_J/J0042_m.png"},

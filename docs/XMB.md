@@ -173,7 +173,8 @@ does not provide this native XMB path.
   The `WWS_A` audit found 79 HTTPS PNGs in IDs `1–200` and `1900–2350`.
   The additional verified IDs are `2027–2029`, `2031`, `2071–2082`, and
   `2103–2105`; the PostgreSQL profile test saves `2071`, checks that both
-  self and public profiles return its URL, and rejects the gap `2030`.
+  self and public profiles return its URL. `2030` is absent from WWS_A but
+  belongs to WWS_J.
   In a live 4.93 XMB session under Kosmos, the picker also saved the new
   stock ID `2073`. PostgreSQL reported `2073`, and reopening Avatar showed
   the matching image as the current avatar. Other selections in that
@@ -221,8 +222,15 @@ does not provide this native XMB path.
   `0x80030C18`. These are static mappings; the live origin is unconfirmed.
   Regional CDN series use distinct paths: the audit found `WWS_J/J0001–J0050`,
   `WWS_E/E0001–E0040`, `SCEI/I0001–I0083`, and `3RD/30000–30009`.
-  Those filenames establish image availability, but do not establish the
-  avatar IDs or ownership data used by the native picker. VSH `0x2127F4`,
+  The live picker response matched `1` to `J0001`, `101` to `A0001`,
+  `201` to `E0001`, `301` to `I0001`, and `1000` to `30000`. Reborn
+  accepts these stock families using the picker IDs. Migration `021`
+  moves old WWS_A selections `1–40` to `101–140` to preserve their images.
+  The mixed 2000 series uses all three WWS directories: the picker sent
+  `2087` for `J2087`, previously rejected with HTTP 400 and `8002A10D`.
+  After the fix, XMB displayed `Update completed.`, reopened Avatar with
+  the correct image, and the public profile returned its HTTPS URL.
+  VSH `0x2127F4`,
   `0x21281C`, and `0x212988` look up `avatars`, `list`, and `avatarurl`;
   `0x212888` reads an `id` through the decimal conversion at `0x1BE7B8`.
   VSH `0x215404` writes the outgoing numeric avatar `id`; `0x215448`
