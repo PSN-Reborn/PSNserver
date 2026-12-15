@@ -462,7 +462,8 @@ function renderOperations(data) {
             try {
                 const result=await api("/v1/admin/service-probes");
                 for(const [name,state] of Object.entries(result.checks)) row(card,name,state==="tcp_connected"?"TCP подключён":state==="not_configured"?"Не настроен":"TCP недоступен",state==="tcp_connected");
-                for(const [name,state] of Object.entries(result.application_checks || {})) row(card,name,state,state==="HTTP 200");
+                 for(const [name,state] of Object.entries(result.application_checks || {})) row(card,name,state,state==="HTTP 200");
+                 for(const [name,state] of Object.entries(result.protocol_checks || {})) row(card,`${name}: протокол`,state,state==="stream_features_verified_auth_not_tested");
                 card.append(node("p","TCP-подключение и HTTP readiness не подтверждают работу игрового протокола."));
             } finally { probe.disabled=false; }
         }));card.append(probe);

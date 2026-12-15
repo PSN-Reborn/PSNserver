@@ -132,5 +132,8 @@ func (s *server) adminServiceProbes(w http.ResponseWriter, r *http.Request) {
 			connection.Close()
 		}
 	}
-	writeJSON(w, 200, map[string]any{"checks": checks, "application_checks": applicationChecks, "sampled_at": time.Now().UTC(), "scope": "TCP connectivity and separate HTTP readiness; native game protocols not validated"})
+	protocolCtx, protocolCancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer protocolCancel()
+	protocolChecks := map[string]string{"XMPP": probeXMPP(protocolCtx, s.cfg.NativeXMPPAddr, s.cfg.NativeProfileHost, s.cfg.TLSCertPath), "Matching2": "authenticated_game_exchange_not_tested", "Score": "authenticated_game_exchange_not_tested"}
+	writeJSON(w, 200, map[string]any{"checks": checks, "application_checks": applicationChecks, "protocol_checks": protocolChecks, "sampled_at": time.Now().UTC(), "scope": "XMPP TLS and stream features only; game authentication and gameplay not validated"})
 }
