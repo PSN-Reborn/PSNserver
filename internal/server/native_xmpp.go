@@ -106,13 +106,14 @@ func (s *server) startNativeXMPP(signer *compat.NativeTicketSigner) error {
 
 type nativeXMPPStanza struct {
 	XMLName    xml.Name
-	ID         string `xml:"id,attr"`
-	Type       string `xml:"type,attr"`
-	Mechanism  string `xml:"mechanism,attr"`
-	Text       string `xml:",chardata"`
-	To         string `xml:"to,attr"`
-	Subject    string `xml:"subject"`
-	Body       string `xml:"body"`
+	ID         string              `xml:"id,attr"`
+	Type       string              `xml:"type,attr"`
+	Mechanism  string              `xml:"mechanism,attr"`
+	Text       string              `xml:",chardata"`
+	To         string              `xml:"to,attr"`
+	Subject    string              `xml:"subject"`
+	Body       string              `xml:"body"`
+	Game       *nativeGamePresence `xml:"http://playstation.net/np/rt/presence x"`
 	RoomInvite *struct {
 		Invite *struct {
 			To string `xml:"to,attr"`
@@ -229,6 +230,7 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 	}
 	defer s.nativeEvents.Disconnect(events)
 	defer func() {
+		s.nativeGames.clear(id.AccountID, conn)
 		presenceMu.Lock()
 		client := presence
 		presence = nil
@@ -418,7 +420,21 @@ func (s *server) serveNativeXMPP(conn net.Conn, signer *compat.NativeTicketSigne
 			}
 			available := presence != nil
 			presenceMu.Unlock()
-			if wasAvailable != available {
+			gameChanged := false
+			switch {
+			case available && stanza.Type == "":
+				if game := stanza.Game.validated(); game != (nativeGamePresence{}) {
+					gameChanged = s.nativeGames.set(id.AccountID, conn, game)
+				} else {
+					gameChanged = s.nativeGames.clear(id.AccountID, conn)
+				}
+			case stanza.Type == "unavailable":
+				gameChanged = s.nativeGames.clear(id.AccountID, conn)
+			}
+			if wasAvailable != available || gameChanged {
+				if gameChanged {
+					s.logger.Info("native XMPP game presence changed", "playing", s.nativeGames.get(id.AccountID) != (nativeGamePresence{}))
+				}
 				s.nativePresenceChanged(id.AccountID, !available)
 			}
 		}
@@ -463,6 +479,7 @@ func (s *server) nativePresenceChanged(accountID string, disconnected bool) {
 type nativePeerPresence struct {
 	online bool
 	stamp  string
+	game   nativeGamePresence
 }
 
 func (s *server) nativeXMPPPeerPresence(conn net.Conn, id compat.TicketIdentity, previous map[string]nativePeerPresence) (map[string]nativePeerPresence, bool) {
@@ -484,7 +501,9 @@ func (s *server) nativeXMPPPeerPresence(conn net.Conn, id compat.TicketIdentity,
 			return previous, false
 		}
 		presence := nativePeerPresence{online: s.hub.Online(accountID)}
-		if !presence.online && lastOnline != nil {
+		if presence.online {
+			presence.game = s.nativeGames.get(accountID)
+		} else if lastOnline != nil {
 			presence.stamp = lastOnline.UTC().Format(time.RFC3339)
 		}
 		current[onlineID] = presence
@@ -511,7 +530,10 @@ func (s *server) nativeXMPPPeerPresence(conn net.Conn, id compat.TicketIdentity,
 func sendNativePeerPresence(conn net.Conn, name string, presence nativePeerPresence) bool {
 	prefix := `<presence from="` + xmppEscape(name) + `@us.np.np.playstation.net/ps3"`
 	if presence.online {
-		return sendXMPP(conn, prefix+`/>`)
+		if presence.game == (nativeGamePresence{}) {
+			return sendXMPP(conn, prefix+`/>`)
+		}
+		return sendXMPP(conn, prefix+`>`+presence.game.extension()+`</presence>`)
 	}
 	prefix += ` type="unavailable"`
 	if presence.stamp == "" {

@@ -35,6 +35,7 @@ type server struct {
 	hub              *realtime.Hub
 	nativeEvents     *realtime.Hub
 	nativeRooms      nativeRoomRegistry
+	nativeGames      nativeGameRegistry
 	shutdown         context.Context
 	socketSlots      chan struct{}
 	mail             mailer.SMTP
