@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -19,7 +20,7 @@ func (s *server) adminLeaderboards(w http.ResponseWriter, r *http.Request) {
 	}
 	path := "/internal/rankings/boards?all=1"
 	if board := r.URL.Query().Get("board"); board != "" {
-		if len(board) > 200 {
+		if len(board) > 200 || board == "." || board == ".." || strings.ContainsAny(board, "/\\\x00") {
 			writeError(w, http.StatusBadRequest, "invalid board")
 			return
 		}
