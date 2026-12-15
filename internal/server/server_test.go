@@ -631,6 +631,21 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			if public.Code != http.StatusOK || !strings.Contains(public.Body.String(), avatarURL) || !strings.Contains(public.Body.String(), cardColor) {
 				t.Fatalf("public profile avatar and card color: %d %s", public.Code, public.Body.String())
 			}
+			if !strings.Contains(public.Body.String(), "<plusicon>0</plusicon>") {
+				t.Fatal("Plus badge should be off on existing profiles")
+			}
+			if _, err := pool.Exec(ctx, `UPDATE profiles SET plus_badge=true WHERE user_id=$1`, registered["id"]); err != nil {
+				t.Fatal(err)
+			}
+			for _, profile := range []*httptest.ResponseRecorder{
+				readProfile(ticket.Body.Bytes()),
+				post("/basic_view/func/get_profile", "text/xml", "<profile><jid>"+onlineID+"@us.np.np.playstation.net</jid></profile>", true),
+				update(ticket.Body.Bytes(), avatar),
+			} {
+				if profile.Code != http.StatusOK || !strings.Contains(profile.Body.String(), "<plusicon>1</plusicon>") {
+					t.Fatalf("enabled Plus badge missing: %d %s", profile.Code, profile.Body.String())
+				}
+			}
 			for _, avatar := range []struct{ id, path string }{
 				{"1", "WWS_J/J0001_m.png"},
 				{"101", "WWS_A/A0001_m.png"},
@@ -1105,11 +1120,28 @@ SELECT id,$2,$3,now()+interval '1 minute' FROM users WHERE email_normalized=$1`,
 	adminToken := adminLogin["access_token"].(string)
 	request("GET", "/v1/admin/panel/news", "", nil, 401)
 	request("GET", "/v1/admin/panel/news", adminToken, nil, 403)
+	request("GET", "/v1/admin/metrics", "", nil, 401)
+	request("GET", "/v1/admin/metrics", adminToken, nil, 403)
+	badgePath := "/v1/admin/users/" + otherAccount["id"].(string) + "/plus-badge"
+	request("PATCH", badgePath, adminToken, map[string]bool{"enabled": true}, 403)
 	moderationPath := "/v1/admin/users/" + otherAccount["id"].(string) + "/status"
 	decision := map[string]string{"status": "suspended", "reason": "integration test"}
 	request("PATCH", moderationPath, adminToken, decision, 403)
 	if _, err := pool.Exec(ctx, `UPDATE users SET administrator=true WHERE email_normalized=$1`, email); err != nil {
 		t.Fatal(err)
+	}
+	hostMetrics := request("GET", "/v1/admin/metrics", adminToken, nil, 200)
+	if _, ok := hostMetrics["sampled_at"].(string); !ok {
+		t.Fatal("missing host metrics timestamp")
+	}
+	request("PATCH", badgePath, adminToken, map[string]bool{}, 400)
+	for _, enabled := range []bool{true, false} {
+		request("PATCH", badgePath, adminToken, map[string]bool{"enabled": enabled}, 204)
+		players := request("GET", "/v1/admin/panel/users?q="+otherAccount["id"].(string), adminToken, nil, 200)
+		items := players["items"].([]any)
+		if len(items) != 1 || items[0].(map[string]any)["plus_badge"] != enabled {
+			t.Fatalf("player card did not reflect Plus badge %v: %v", enabled, items)
+		}
 	}
 	targetLogin := request("POST", "/v1/auth/login", "", map[string]string{"email": otherEmail, "password": "strong test password"}, 200)
 	request("PATCH", moderationPath, adminToken, decision, 204)

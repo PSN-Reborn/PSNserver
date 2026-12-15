@@ -8,17 +8,20 @@ let page = 0;
 let query = "";
 let loadVersion = 0;
 let newsID = null;
+let monitorSession;
+const formatDate = (value) => value ? new Date(value).toLocaleString("ru-RU") : "нет данных";
 
 async function api(path, method = "GET", body) {
     const headers = {};
-    if (token) headers.Authorization = `Bearer ${token}`;
+    const requestToken = token;
+    if (requestToken) headers.Authorization = `Bearer ${requestToken}`;
     if (body !== undefined && !(body instanceof FormData)) {
         headers["Content-Type"] = "application/json";
         body = JSON.stringify(body);
     }
     const response = await fetch(path, {method, headers, body, cache: "no-store"});
     if (!response.ok) {
-        if (response.status === 401 && token) signOut();
+        if (response.status === 401 && requestToken && token === requestToken) signOut();
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || `HTTP ${response.status}`);
     }
@@ -28,6 +31,7 @@ async function api(path, method = "GET", body) {
 function signOut() {
     token = "";
     loadVersion++;
+    stopMonitor();
     byId("results").replaceChildren();
     byId("client-secret").textContent = "";
     editNews();
@@ -96,10 +100,41 @@ function render(item) {
         case "overview":
             card.append(node("h2", "Состояние сервиса"), node("p", `Аккаунты: ${item.accounts} · Активные: ${item.active_accounts} · Жалобы в очереди: ${item.pending_reports} · OAuth-клиенты: ${item.oauth_clients}`));
             break;
-        case "users":
-            card.append(node("h2", item.online_id), node("p", `${item.id} · ${item.display_name} · ${item.status}${item.administrator ? " · администратор" : ""}`));
+        case "users": {
+            const header = node("div", "");
+            header.className = "player-header";
+            const avatar = node("div", item.online_id.slice(0, 2).toUpperCase());
+            avatar.className = "avatar";
+            if (item.avatar_url) {
+                const image = document.createElement("img");
+                image.alt = "";
+                image.loading = "lazy";
+                image.referrerPolicy = "no-referrer";
+                image.addEventListener("error", () => image.remove(), {once: true});
+                image.src = item.avatar_url;
+                avatar.append(image);
+            }
+            const profile = node("div", "");
+            const presence = node("p", item.online ? (item.game ? `В игре: ${item.game}` : "В сети") : `Не в сети · ${formatDate(item.last_online_at)}`);
+            presence.className = item.online ? "player-online" : "player-meta";
+            profile.append(node("h2", item.online_id), node("p", item.display_name), presence);
+            header.append(avatar, profile);
+            const status = {active: "Активен", suspended: "Приостановлен", banned: "Заблокирован"};
+            card.append(header, node("p", `${status[item.status] ?? item.status}${item.administrator ? " · администратор" : ""} · Регистрация: ${formatDate(item.created_at)}`), node("code", item.id));
+            const badge = node("button", item.plus_badge ? "Значок Plus включён" : "Значок Plus выключен");
+            badge.className = "plus-badge";
+            badge.setAttribute("aria-pressed", String(item.plus_badge));
+            badge.addEventListener("click", run(async () => {
+                badge.disabled = true;
+                try {
+                    await api(`/v1/admin/users/${item.id}/plus-badge`, "PATCH", {enabled: !item.plus_badge});
+                    if (section === "users" && token) await load();
+                } finally { badge.disabled = false; }
+            }));
+            card.append(badge);
             if (!item.administrator) actionForm(card, "Статус", {active: "Активен", suspended: "Приостановлен", banned: "Заблокирован"}, (status, reason) => api(`/v1/admin/users/${item.id}/status`, "PATCH", {status, reason}));
             break;
+        }
         case "news": {
             card.append(node("h2", item.title), node("p", `${item.published_at ? "Опубликована" : "Черновик"} · ${item.editor} · ${item.updated_at}`), node("pre", item.body));
             const edit = node("button", "Редактировать");
@@ -154,6 +189,7 @@ async function load() {
 }
 
 async function openSection(value, filter = "") {
+    stopMonitor();
     section = value;
     page = 0;
     query = filter;
@@ -161,6 +197,9 @@ async function openSection(value, filter = "") {
     byId("search").elements.q.value = filter;
     byId("oauth").hidden = section !== "oauth";
     byId("news").hidden = section !== "news";
+    byId("monitor").hidden = section !== "overview";
+    byId("results").classList.toggle("users", section === "users");
+    byId("prev").parentElement.hidden = section === "overview";
     editNews();
     byId("client-secret").textContent = "";
     byId("results").replaceChildren();
@@ -170,6 +209,72 @@ async function openSection(value, filter = "") {
         button.setAttribute("aria-current", button.dataset.section === section ? "page" : "false");
     }
     await load();
+    if (section === "overview" && value === "overview" && token && !monitorSession) startMonitor();
+}
+
+function stopMonitor() {
+    if (monitorSession) clearTimeout(monitorSession.timer);
+    monitorSession = undefined;
+}
+
+function drawTrend(id, points) {
+    let path = "";
+    let continuation = false;
+    points.forEach((percent, index) => {
+        if (percent === null) {
+            continuation = false;
+            return;
+        }
+        const x = (60 - points.length + index) * 360 / 59;
+        const y = 95 - percent * .94;
+        path += continuation ? `L${x},${y}` : `M${x},${y}h.01`;
+        continuation = true;
+    });
+    byId(id).setAttribute("d", path);
+}
+
+function startMonitor() {
+    const session = {cpu: [], memory: [], previous: null};
+    monitorSession = session;
+    byId("metrics-status").textContent = "Подключение…";
+    byId("cpu-value").textContent = byId("memory-value").textContent = "—";
+    drawTrend("cpu-graph", []);
+    drawTrend("memory-graph", []);
+    const gib = (bytes) => (bytes / 2 ** 30).toLocaleString("ru-RU", {maximumFractionDigits: 2});
+    async function sample() {
+        try {
+            const data = await api("/v1/admin/metrics");
+            if (monitorSession !== session) return;
+            const {cpu, memory} = data;
+            let usage = null;
+            if (cpu && session.previous) {
+                const total = cpu.total_ticks - session.previous.total_ticks;
+                const idle = cpu.idle_ticks - session.previous.idle_ticks;
+                if (total > 0 && idle >= 0 && idle <= total) usage = (total - idle) * 100 / total;
+            }
+            session.previous = cpu;
+            byId("cpu-value").textContent = usage === null ? (cpu ? "Замер…" : "Недоступно") : `${Math.round(usage)} %`;
+            byId("memory-value").textContent = memory ? `${gib(memory.available_bytes)} из ${gib(memory.total_bytes)} ГиБ` : "Недоступно";
+            byId("metrics-status").textContent = cpu || memory ? `Хост · до 5 минут истории · ${formatDate(data.sampled_at)}` : "Метрики хоста недоступны.";
+            session.cpu = [...session.cpu, usage].slice(-60);
+            session.memory = [...session.memory, memory ? memory.available_bytes * 100 / memory.total_bytes : null].slice(-60);
+            drawTrend("cpu-graph", session.cpu);
+            drawTrend("memory-graph", session.memory);
+        } catch {
+            if (monitorSession === session) {
+                session.previous = null;
+                session.cpu = [...session.cpu, null].slice(-60);
+                session.memory = [...session.memory, null].slice(-60);
+                drawTrend("cpu-graph", session.cpu);
+                drawTrend("memory-graph", session.memory);
+                byId("cpu-value").textContent = byId("memory-value").textContent = "—";
+                byId("metrics-status").textContent = "Не удалось обновить метрики. Повтор через 5 секунд.";
+            }
+        } finally {
+            if (monitorSession === session) session.timer = setTimeout(sample, 5000);
+        }
+    }
+    sample();
 }
 
 byId("login").addEventListener("submit", run(async (event) => {

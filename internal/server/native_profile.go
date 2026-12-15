@@ -122,6 +122,7 @@ type nativeProfile struct {
 	AvatarID  *int32              `xml:"-"`
 	CardColor string              `xml:"ucbgp,omitempty"`
 	PTLP      string              `xml:"ptlp"`
+	PlusIcon  uint8               `xml:"plusicon"`
 }
 
 func (s *server) nativeSelfProfile(w http.ResponseWriter, r *http.Request, signer *compat.NativeTicketSigner) {
@@ -136,9 +137,9 @@ func (s *server) nativeSelfProfileResponse(w http.ResponseWriter, r *http.Reques
 	profile := nativeProfile{Result: "00", JID: id.OnlineID + "@us.np.np.playstation.net", Country: "us", Language1: "1", PTLP: "0"}
 	err := s.db.QueryRow(r.Context(), `SELECT u.display_name, p.description, p.native_language1::text,
 		coalesce(p.native_language2::text, ''), coalesce(p.native_language3::text, ''), p.native_avatar_id,
-		coalesce(p.native_card_color, '') FROM users u JOIN profiles p ON p.user_id=u.id
+		coalesce(p.native_card_color, ''), CASE WHEN p.plus_badge THEN 1 ELSE 0 END FROM users u JOIN profiles p ON p.user_id=u.id
 		WHERE u.id=$1 AND u.account_epoch=$2 AND u.status='active' AND u.online_id=$3`, id.AccountID, id.Epoch, id.OnlineID).
-		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID, &profile.CardColor)
+		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID, &profile.CardColor, &profile.PlusIcon)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "invalid ticket", http.StatusUnauthorized)
 		return
@@ -165,9 +166,9 @@ func (s *server) nativePublicProfile(w http.ResponseWriter, r *http.Request) {
 	profile := nativeProfile{Result: "00", JID: jid, Country: "us", Language1: "1", PTLP: "0"}
 	err := s.db.QueryRow(r.Context(), `SELECT u.display_name, p.description, p.native_language1::text,
 		coalesce(p.native_language2::text, ''), coalesce(p.native_language3::text, ''), p.native_avatar_id,
-		coalesce(p.native_card_color, '') FROM users u JOIN profiles p ON p.user_id=u.id
+		coalesce(p.native_card_color, ''), CASE WHEN p.plus_badge THEN 1 ELSE 0 END FROM users u JOIN profiles p ON p.user_id=u.id
 		WHERE u.online_id_normalized=$1 AND u.status='active' AND p.privacy='public'`, strings.ToLower(name)).
-		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID, &profile.CardColor)
+		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID, &profile.CardColor, &profile.PlusIcon)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -262,9 +263,10 @@ func (s *server) nativeUpdateSelfProfile(w http.ResponseWriter, r *http.Request,
 		native_card_color=coalesce($9,p.native_card_color),
 		updated_at=now() FROM account WHERE p.user_id=account.id
 		RETURNING account.display_name, p.description, p.native_language1::text,
-		coalesce(p.native_language2::text,''), coalesce(p.native_language3::text,''), p.native_avatar_id, coalesce(p.native_card_color,'')`,
+		coalesce(p.native_language2::text,''), coalesce(p.native_language3::text,''), p.native_avatar_id, coalesce(p.native_card_color,''),
+		CASE WHEN p.plus_badge THEN 1 ELSE 0 END`,
 		id.AccountID, id.Epoch, id.OnlineID, request.About, request.Language1, request.Language2, request.Language3, avatarID, cardColor).
-		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID, &profile.CardColor)
+		Scan(&profile.Name, &profile.About, &profile.Language1, &profile.Language2, &profile.Language3, &profile.AvatarID, &profile.CardColor, &profile.PlusIcon)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "invalid ticket", http.StatusUnauthorized)
 		return

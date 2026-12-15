@@ -8,8 +8,12 @@
     <script defer src="/admin/panel.js"></script>
 </head>
 <body>
-<header><h1>PSN Reborn — администрирование</h1><button id="logout" hidden>Выйти</button></header>
-<main>
+<main class="window">
+    <header class="titlebar">
+        <span class="traffic-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+        <h1>PSN Reborn <small>Администрирование</small></h1>
+        <button id="logout" hidden>Выйти</button>
+    </header>
     <p id="notice" role="status"></p>
     <form id="login" method="post">
         <label>Электронная почта <input name="email" type="email" autocomplete="username" required></label>
@@ -18,18 +22,27 @@
     </form>
     <section id="panel" hidden>
         <nav aria-label="Разделы панели">
-            <button data-section="overview">Обзор</button><button data-section="users">Аккаунты</button>
+            <button data-section="overview">Обзор</button><button data-section="users">Игроки</button>
             <button data-section="reports">Жалобы</button><button data-section="audit">Журнал</button>
             <button data-section="oauth">OAuth</button>
             <button data-section="news">Новости</button>
             <button id="password-toggle" type="button" aria-expanded="false" aria-controls="password">Сменить пароль</button>
         </nav>
+        <div class="workspace">
+        <section id="monitor" hidden>
+            <h2>Нагрузка сервера</h2>
+            <p id="metrics-status">Подключение…</p>
+            <div class="metrics">
+                <article><h3>Загрузка CPU</h3><strong id="cpu-value">—</strong><svg viewBox="0 0 360 96" role="img" aria-label="График загрузки CPU" preserveAspectRatio="none"><path class="scale" d="M0 1H360 M0 48H360 M0 95H360"/><path id="cpu-graph" class="trend"/></svg></article>
+                <article><h3>Доступная память</h3><strong id="memory-value">—</strong><svg viewBox="0 0 360 96" role="img" aria-label="График доли доступной оперативной памяти" preserveAspectRatio="none"><path class="scale" d="M0 1H360 M0 48H360 M0 95H360"/><path id="memory-graph" class="trend"/></svg></article>
+            </div>
+        </section>
         <form id="password" method="post" hidden>
             <label>Текущий пароль <input name="current" type="password" autocomplete="current-password" required maxlength="128"></label>
             <label>Новый пароль <input name="replacement" type="password" autocomplete="new-password" required minlength="20" maxlength="128"></label>
             <button>Сменить пароль и выйти</button>
         </form>
-        <form id="search" hidden><label>Online ID или UUID <input name="q" maxlength="100"></label><button>Найти</button></form>
+        <form id="search" hidden><label>Ник, имя или UUID <input name="q" maxlength="100"></label><button>Найти</button></form>
         <form id="oauth" hidden>
             <label>ID клиента <input name="id" required maxlength="100"></label>
             <label>Имя <input name="name" required maxlength="160"></label>
@@ -50,6 +63,7 @@
         </form>
         <div id="results"></div>
         <footer><button id="prev">Назад</button><span id="page"></span><button id="next">Далее</button></footer>
+        </div>
     </section>
 </main>
 </body>
