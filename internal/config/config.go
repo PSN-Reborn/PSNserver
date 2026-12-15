@@ -7,6 +7,7 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +39,8 @@ type Config struct {
 	RankingServiceHost    string
 	GameAccountSocket     string
 	ReportResourceKey     []byte
+	MatchingTitles        []string
+	RankingTitles         []string
 }
 
 func Load() (Config, error) {
@@ -58,6 +61,16 @@ func Load() (Config, error) {
 		TrophyServiceHost:   os.Getenv("PSN_TROPHY_SERVICE_HOST"),
 		RankingServiceHost:  os.Getenv("PSN_RANKING_SERVICE_HOST"),
 		GameAccountSocket:   os.Getenv("PSN_GAME_ACCOUNT_SOCKET"),
+	}
+	for name, target := range map[string]*[]string{
+		"PSN_MATCHING_DISCOVERY_TITLES": &c.MatchingTitles,
+		"PSN_RANKING_DISCOVERY_TITLES":  &c.RankingTitles,
+	} {
+		titles, err := parseServiceTitles(envOr(name, "NPWR05636_00"))
+		if err != nil {
+			return Config{}, errors.New(name + ": " + err.Error())
+		}
+		*target = titles
 	}
 	if net.ParseIP(c.NativeProfileHost) != nil || !validDNSName(c.NativeProfileHost) {
 		return Config{}, errors.New("PSN_NATIVE_PROFILE_HOST must be a DNS hostname")
@@ -137,6 +150,24 @@ func Load() (Config, error) {
 		c.SessionTTL = duration
 	}
 	return c, nil
+}
+
+// Discovery lists only titles provisioned in the corresponding shared backend.
+func parseServiceTitles(value string) ([]string, error) {
+	pattern := regexp.MustCompile(`^NPWR[0-9]{5}_[0-9]{2}$`)
+	var titles []string
+	seen := make(map[string]bool)
+	for _, entry := range strings.Split(value, ",") {
+		title := strings.TrimSpace(entry)
+		if !pattern.MatchString(title) {
+			return nil, errors.New("expected comma-separated NP communication IDs")
+		}
+		if !seen[title] {
+			titles = append(titles, title)
+			seen[title] = true
+		}
+	}
+	return titles, nil
 }
 
 func envOr(name, fallback string) string {
