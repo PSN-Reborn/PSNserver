@@ -38,6 +38,13 @@ in-game counts, and HTTP 4xx/5xx counters since process startup.
 
 ## Remaining work
 
+`internal/gameadmin` now provides an in-process generation coordinator: optimistic
+generation checking, backend installation before Discovery publication, reverse
+rollback including the failing backend, and recovery independent of request
+cancellation. A failed rollback blocks further changes. This coordinator is not
+yet wired to administrative endpoints or real backend adapters; persistent crash
+recovery and audit-backed application remain required before production use.
+
 - Registry editing needs coordinated backend reloads. Maintenance switches are
   implemented per title and service: they change signed Discovery immediately
   and persist across restarts, without terminating existing matches.
