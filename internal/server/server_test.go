@@ -597,7 +597,7 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			if result := update(ticket.Body.Bytes(), avatar); result.Code != http.StatusOK {
 				t.Fatalf("avatar update: %d %s", result.Code, result.Body.String())
 			}
-			if result := update(ticket.Body.Bytes(), `<avatar size="l" id="2030"/>`); result.Code != http.StatusBadRequest {
+			if result := update(ticket.Body.Bytes(), `<avatar size="l" id="2042"/>`); result.Code != http.StatusBadRequest {
 				t.Fatalf("missing stock avatar: %d %s", result.Code, result.Body.String())
 			}
 			if result := update(ticket.Body.Bytes(), `<language2/>`); result.Code != http.StatusOK {
@@ -614,12 +614,25 @@ func TestAccountSessionLifecycle(t *testing.T) {
 			if public.Code != http.StatusOK || !strings.Contains(public.Body.String(), avatarURL) || !strings.Contains(public.Body.String(), cardColor) {
 				t.Fatalf("public profile avatar and card color: %d %s", public.Code, public.Body.String())
 			}
-			for _, avatar := range []struct{ id, image string }{{"1", "A0001_m.png"}, {"2000", "A2000_m.png"}, {"2117", "A2117_m.png"}} {
+			for _, avatar := range []struct{ id, path string }{
+				{"1", "WWS_A/A0001_m.png"},
+				{"2000", "WWS_A/A2000_m.png"},
+				{"2117", "WWS_A/A2117_m.png"},
+				{"42", "WWS_J/J0042_m.png"},
+				{"2030", "WWS_J/J2030_m.png"},
+				{"2087", "WWS_J/J2087_m.png"},
+				{"2099", "WWS_E/E2099_m.png"},
+				{"352", "SCEI/I0052_m.png"},
+			} {
 				if result := update(ticket.Body.Bytes(), `<avatar size="l" id="`+avatar.id+`"/>`); result.Code != http.StatusOK {
 					t.Fatalf("stock avatar %s: %d %s", avatar.id, result.Code, result.Body.String())
 				}
-				if result := readProfile(ticket.Body.Bytes()); result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "/WWS_A/"+avatar.image) {
+				want := `<avatarurl id="` + avatar.id + `">https://static-resource.np.community.playstation.net/avatar_m/` + avatar.path + `</avatarurl>`
+				if result := readProfile(ticket.Body.Bytes()); result.Code != http.StatusOK || !strings.Contains(result.Body.String(), want) {
 					t.Fatalf("stock avatar %s readback: %d %s", avatar.id, result.Code, result.Body.String())
+				}
+				if result := post("/basic_view/func/get_profile", "text/xml", "<profile><jid>"+onlineID+"@us.np.np.playstation.net</jid></profile>", true); result.Code != http.StatusOK || !strings.Contains(result.Body.String(), want) {
+					t.Fatalf("stock avatar %s public readback: %d %s", avatar.id, result.Code, result.Body.String())
 				}
 			}
 		})

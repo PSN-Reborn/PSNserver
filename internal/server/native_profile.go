@@ -25,8 +25,9 @@ var nativeProfileDomain = regexp.MustCompile(`^[a-z]{2}\.np\.(np|community)\.pla
 const nativeDefaultAvatarPath = "/np/resource/basic/ps3-avatar.png"
 
 func nativeStockAvatarURL(id int32) string {
-	// These stock IDs were verified against the Sony CDN. Gaps between
-	// catalog ranges do not resolve to stock images.
+	const cdn = "https://static-resource.np.community.playstation.net/avatar_m/"
+	// The 4.93 picker mixes publishers in the 2000 series. Keep its gaps
+	// invalid and preserve existing WWS_A selections for shared IDs 1–40.
 	switch {
 	case id >= 1 && id <= 40,
 		id >= 2000 && id <= 2013,
@@ -35,7 +36,22 @@ func nativeStockAvatarURL(id int32) string {
 		id >= 2071 && id <= 2082,
 		id >= 2103 && id <= 2105,
 		id >= 2114 && id <= 2119:
-		return fmt.Sprintf("https://static-resource.np.community.playstation.net/avatar_m/WWS_A/A%04d_m.png", id)
+		return fmt.Sprintf(cdn+"WWS_A/A%04d_m.png", id)
+	case id >= 41 && id <= 50,
+		id >= 2014 && id <= 2015,
+		id == 2026 || id == 2030,
+		id >= 2032 && id <= 2041,
+		id >= 2043 && id <= 2056,
+		id >= 2058 && id <= 2070,
+		id >= 2083 && id <= 2088,
+		id >= 2094 && id <= 2095:
+		return fmt.Sprintf(cdn+"WWS_J/J%04d_m.png", id)
+	case id >= 2089 && id <= 2093,
+		id >= 2096 && id <= 2102,
+		id >= 2106 && id <= 2113:
+		return fmt.Sprintf(cdn+"WWS_E/E%04d_m.png", id)
+	case id >= 301 && id <= 383:
+		return fmt.Sprintf(cdn+"SCEI/I%04d_m.png", id-300)
 	default:
 		return ""
 	}
