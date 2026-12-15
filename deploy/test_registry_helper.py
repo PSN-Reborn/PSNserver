@@ -39,6 +39,11 @@ class HelperTest(unittest.TestCase):
                 helper.main()
                 self.assertEqual(destination.read_bytes(), payload)
                 self.assertEqual(restart.call_args.args[0], ['systemctl', 'restart', 'fixture.service'])
+                opener.return_value.open.return_value.__enter__.return_value.status = 204
+                with patch.object(helper.time, 'monotonic', side_effect=[0, 6]):
+                    with self.assertRaisesRegex(RuntimeError, 'adapter readiness failed'):
+                        helper.main()
+                opener.return_value.open.return_value.__enter__.return_value.status = 200
                 (folder / 'ranking.json').write_text('{}')
                 restart.reset_mock()
                 with self.assertRaises(ValueError):

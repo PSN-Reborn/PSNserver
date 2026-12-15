@@ -56,7 +56,7 @@ def main():
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
             return None
-    opener = urllib.request.build_opener(NoRedirect)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
     deadline = time.monotonic() + 5
     while True:
         try:
@@ -64,8 +64,9 @@ def main():
                 if response.status == 200:
                     return
         except Exception:
-            if time.monotonic() >= deadline:
-                raise RuntimeError('adapter readiness failed') from None
+            pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError('adapter readiness failed') from None
         time.sleep(0.2)
 
 if __name__ == '__main__':
