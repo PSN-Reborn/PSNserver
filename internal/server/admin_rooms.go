@@ -12,6 +12,24 @@ import (
 
 // This adapter uses a dedicated read-only database role. Never return room
 // secrets, opaque payloads or peer network endpoints to the browser.
+func (s *server) adminRoomCount(ctx context.Context) *int64 {
+	if s.cfg.AdminMatchmakingDatabaseURL == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, s.cfg.AdminMatchmakingDatabaseURL)
+	if err != nil {
+		return nil
+	}
+	defer conn.Close(ctx)
+	var count int64
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE updated + ttl_seconds * interval '1 second' > now()`).Scan(&count); err != nil {
+		return nil
+	}
+	return &count
+}
+
 func (s *server) adminGameRooms(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.panelAdmin(w, r); !ok {
 		return

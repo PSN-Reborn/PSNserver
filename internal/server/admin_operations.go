@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"runtime"
@@ -98,6 +99,20 @@ func (s *server) adminServiceProbes(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	checks := map[string]string{}
+	applicationChecks := map[string]string{"Ranking HTTP readiness": "not_configured"}
+	if s.cfg.AdminRankingURL != "" {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.AdminRankingURL+"/healthz", nil)
+		if err == nil {
+			client := &http.Client{Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			response, err := client.Do(req)
+			applicationChecks["Ranking HTTP readiness"] = "unreachable"
+			if err == nil {
+				io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+				response.Body.Close()
+				applicationChecks["Ranking HTTP readiness"] = fmt.Sprintf("HTTP %d", response.StatusCode)
+			}
+		}
+	}
 	for name, address := range map[string]string{"XMPP": s.cfg.NativeXMPPAddr, "Matching2": net.JoinHostPort(s.cfg.MatchingAgentHost, fmt.Sprint(s.cfg.MatchingAgentPort)), "Ranking": net.JoinHostPort(s.cfg.RankingServiceHost, "443")} {
 		if (name == "Matching2" && s.cfg.MatchingAgentHost == "") || (name == "Ranking" && s.cfg.RankingServiceHost == "") || address == "" {
 			checks[name] = "not_configured"
@@ -111,5 +126,5 @@ func (s *server) adminServiceProbes(w http.ResponseWriter, r *http.Request) {
 			connection.Close()
 		}
 	}
-	writeJSON(w, 200, map[string]any{"checks": checks, "sampled_at": time.Now().UTC(), "scope": "TCP connectivity only; not TLS or game protocol validation"})
+	writeJSON(w, 200, map[string]any{"checks": checks, "application_checks": applicationChecks, "sampled_at": time.Now().UTC(), "scope": "TCP connectivity and separate HTTP readiness; native game protocols not validated"})
 }

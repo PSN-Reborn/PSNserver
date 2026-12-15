@@ -398,7 +398,15 @@ function renderOperations(data) {
         row(card, "Платформа", `${data.build.platform} · ${data.build.go}`);
         card.append(node("p", `Снимок конфигурации: ${formatDate(data.sampled_at)}${data.build.modified ? " · сборка с локальными изменениями" : ""}`)); results.append(card);
         const probe=node("button","Проверить TCP-доступность сервисов");
-        probe.addEventListener("click",run(async()=>{probe.disabled=true;try{const result=await api("/v1/admin/service-probes");for(const [name,state] of Object.entries(result.checks))row(card,name,state==="tcp_connected"?"TCP подключён":state==="not_configured"?"Не настроен":"TCP недоступен",state==="tcp_connected");card.append(node("p","TCP-подключение не подтверждает TLS или работу игрового протокола."));}finally{probe.disabled=false}}));card.append(probe);
+        probe.addEventListener("click",run(async()=>{
+            probe.disabled=true;
+            try {
+                const result=await api("/v1/admin/service-probes");
+                for(const [name,state] of Object.entries(result.checks)) row(card,name,state==="tcp_connected"?"TCP подключён":state==="not_configured"?"Не настроен":"TCP недоступен",state==="tcp_connected");
+                for(const [name,state] of Object.entries(result.application_checks || {})) row(card,name,state,state==="HTTP 200");
+                card.append(node("p","TCP-подключение и HTTP readiness не подтверждают работу игрового протокола."));
+            } finally { probe.disabled=false; }
+        }));card.append(probe);
         const errors=node("article","");errors.append(node("h2","Последние ошибки HTTP"),node("p","До 100 событий с запуска процесса. Параметры запросов и токены не сохраняются."));
         for(const error of (data.recent_errors||[]).slice().reverse())errors.append(node("p",`${formatDate(error.at)} · ${error.status} · ${error.route} · ${error.duration_ms} мс`));
         if(!data.recent_errors?.length)errors.append(node("p","Ошибки не зарегистрированы."));results.append(errors);
@@ -446,6 +454,7 @@ function startMonitor() {
             if (monitorSession !== session) return;
             const {cpu_percent: usage, memory} = data;
             byId("live-presence").textContent = data.presence ? `Подключённые аккаунты: ${data.presence.connected_accounts} · В игре: ${data.presence.in_game}` : "Статусы подключений недоступны";
+            byId("live-presence").textContent += ` · Комнаты: ${data.rooms ?? "источник недоступен"}`;
             byId("cpu-value").textContent = Number.isFinite(usage) ? `${usage.toLocaleString("ru-RU", {maximumFractionDigits: 1})} %` : "Недоступно";
             byId("memory-value").textContent = memory ? `${gib(memory.available_bytes)} из ${gib(memory.total_bytes)} ГиБ` : "Недоступно";
             byId("disk-value").textContent = data.disk ? `${gib(data.disk.available_bytes)} / ${gib(data.disk.total_bytes)} ГиБ` : "Недоступно";
