@@ -106,6 +106,9 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 			Name:        s.nativeAccountName,
 			Address:     s.nativeAccountAddress,
 		})
+		if cfg.NativeProfileHost != "" {
+			s.registerSwordfish(mux, signer)
+		}
 		mux.HandleFunc("POST /basic_view/sec/get_self_profile", func(w http.ResponseWriter, r *http.Request) {
 			s.nativeSelfProfile(w, r, signer)
 		})

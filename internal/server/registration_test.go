@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/PSN-Reborn/PSNserver/internal/auth"
 	"github.com/PSN-Reborn/PSNserver/internal/compat"
+	"github.com/PSN-Reborn/PSNserver/internal/config"
 	"github.com/PSN-Reborn/PSNserver/internal/database"
 )
 
@@ -46,9 +49,10 @@ func TestNativeRegistrationCreatesAccountAtConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &server{db: pool, passwordSlots: make(chan struct{}, 2)}
+	s := &server{db: pool, cfg: config.Config{NativeProfileHost: "psn.example.test"}, passwordSlots: make(chan struct{}, 2)}
 	mux := http.NewServeMux()
 	compat.RegisterNative(mux, signer, s.nativeAuthenticate, s.nativeRegistration())
+	s.registerSwordfish(mux, signer)
 	post := func(action, form string, cookie *http.Cookie) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodPost, "https://example.test/native/reg/"+action+".action", strings.NewReader(form))
@@ -152,8 +156,59 @@ func TestNativeRegistrationCreatesAccountAtConfirm(t *testing.T) {
 	tampered := bytes.Clone(ticket)
 	tampered[len(tampered)-1] ^= 1
 	request(http.MethodPost, "/ticket", tampered, http.StatusUnauthorized)
+	storeRequest := func(method, scheme, path string, body url.Values, cookie *http.Cookie, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, scheme+"://psn.example.test"+swordfishPath+path, strings.NewReader(body.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("Store %s %s: HTTP %d, want %d", method, path, w.Code, want)
+		}
+		return w
+	}
+	storeForm := func(raw []byte) url.Values {
+		return url.Values{"ticket": {base64.StdEncoding.EncodeToString(raw)}, "duid": {strings.Repeat("00", 32)}}
+	}
+	storeRequest("POST", "https", "user/session", storeForm(ticket), nil, http.StatusUnauthorized)
+	form.Set("serviceid", swordfishService)
+	nav = httptest.NewRequest(http.MethodPost, "https://example.test/nav/auth", strings.NewReader(form.Encode()))
+	nav.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	issued = httptest.NewRecorder()
+	mux.ServeHTTP(issued, nav)
+	if issued.Code != http.StatusOK || issued.Header().Get("X-I-5-Status") != "OK" {
+		t.Fatalf("Store ticket issuance: HTTP %d", issued.Code)
+	}
+	storeTicket := issued.Body.Bytes()
+	tamperedStoreTicket := bytes.Clone(storeTicket)
+	tamperedStoreTicket[len(tamperedStoreTicket)-1] ^= 1
+	storeRequest("POST", "https", "user/session", storeForm(tamperedStoreTicket), nil, http.StatusUnauthorized)
+	storeRequest("POST", "http", "user/session", storeForm(storeTicket), nil, http.StatusForbidden)
+	storeRequest("GET", "https", "user/profile", nil, nil, http.StatusUnauthorized)
+	session := storeRequest("POST", "https", "user/session", storeForm(storeTicket), nil, http.StatusOK)
+	var bootstrap struct {
+		SessionURL string `json:"sessionUrl"`
+		OnlineID   string `json:"onlineId"`
+	}
+	if err := json.Unmarshal(session.Body.Bytes(), &bootstrap); err != nil || bootstrap.OnlineID != onlineID || bootstrap.SessionURL != "https://psn.example.test"+swordfishPath {
+		t.Fatalf("invalid Store bootstrap: %v", err)
+	}
+	storeCookies := session.Result().Cookies()
+	if len(storeCookies) != 1 || !storeCookies[0].Secure || !storeCookies[0].HttpOnly || storeCookies[0].Path != swordfishPath {
+		t.Fatal("missing secure Store cookie")
+	}
+	profile := storeRequest("GET", "https", "user/profile", nil, storeCookies[0], http.StatusOK)
+	var storeProfile map[string]string
+	if err := json.Unmarshal(profile.Body.Bytes(), &storeProfile); err != nil || storeProfile["onlineid"] != onlineID {
+		t.Fatalf("invalid Store profile: %v", err)
+	}
 	if _, err := pool.Exec(ctx, `UPDATE users SET account_epoch=account_epoch+1 WHERE id=$1`, identity.AccountID); err != nil {
 		t.Fatal(err)
 	}
 	request(http.MethodPost, "/ticket", ticket, http.StatusUnauthorized)
+	storeRequest("POST", "https", "user/session", storeForm(storeTicket), nil, http.StatusUnauthorized)
+	storeRequest("GET", "https", "user/profile", nil, storeCookies[0], http.StatusUnauthorized)
 }
