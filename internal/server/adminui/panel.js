@@ -21,7 +21,8 @@ const sections = {
     reports: ["Жалобы", "Обращения игроков и решения модерации."],
     audit: ["Журнал действий", "Кто, когда и по какой причине изменил статус аккаунта."],
     oauth: ["Интеграции", "Клиенты OAuth и разрешения приложений."],
-    news: ["Новости", "Публикации для What’s New в XMB."]
+    news: ["Новости", "Публикации для What’s New в XMB."],
+    store: ["PlayStation Store", "Загрузка пакетов PS3 и управление публичным каталогом Reborn."]
 };
 const formatDate = (value) => value ? new Date(value).toLocaleString("ru-RU") : "нет данных";
 
@@ -29,7 +30,9 @@ async function api(path, method = "GET", body) {
     const headers = {};
     const requestToken = token;
     if (requestToken) headers.Authorization = `Bearer ${requestToken}`;
-    if (body !== undefined && !(body instanceof FormData)) {
+    if (body instanceof Blob) {
+        headers["Content-Type"] = "application/octet-stream";
+    } else if (body !== undefined && !(body instanceof FormData)) {
         headers["Content-Type"] = "application/json";
         body = JSON.stringify(body);
     }
@@ -50,6 +53,7 @@ function signOut() {
     byId("results").replaceChildren();
     byId("client-secret").textContent = "";
     editNews();
+    byId("store-upload").reset();
     byId("password").reset();
     byId("password").hidden = true;
     byId("password-toggle").setAttribute("aria-expanded", "false");
@@ -210,6 +214,23 @@ function render(item) {
             if (item.published_at) {
                 const link = node("a", "Открыть опубликованную новость");
                 link.href = `/nsx/whatsnew/news/${item.id}`;
+                card.append(" ", link);
+            }
+            break;
+        }
+        case "store": {
+            const path = `/v1/store/packages/${item.content_id}`;
+            card.append(node("h2", item.title), node("p", `${item.category} · ${item.content_id} · ${item.byte_size.toLocaleString("ru-RU")} байт`), node("p", item.published_at ? "Опубликован" : "Черновик"), node("pre", item.description), node("p", `SHA-256: ${item.sha256}`));
+            const publish = node("button", item.published_at ? "Снять с публикации" : "Опубликовать");
+            publish.addEventListener("click", run(async () => {
+                if (!item.published_at && !confirm(`Опубликовать «${item.title}» для свободного скачивания?`)) return;
+                await api(`/v1/admin/store/packages/${item.content_id}`, "PATCH", {published: !item.published_at});
+                await load();
+            }));
+            card.append(publish);
+            if (item.published_at) {
+                const link = node("a", "Скачать PKG");
+                link.href = path;
                 card.append(" ", link);
             }
             break;
@@ -383,6 +404,7 @@ async function openSection(value, filter = "") {
     byId("search").elements.q.value = filter;
     byId("oauth").hidden = section !== "oauth";
     byId("news").hidden = section !== "news";
+    byId("store-upload").hidden = section !== "store";
     byId("monitor").hidden = section !== "overview";
     byId("results").classList.toggle("users", section === "users");
     byId("prev").parentElement.hidden = ["overview", "games", "leaderboards", "diagnostics"].includes(section);
@@ -598,6 +620,31 @@ function editNews(item) {
 }
 
 byId("news-new").addEventListener("click", () => editNews());
+byId("store-upload").addEventListener("submit", run(async (event) => {
+    const form = event.currentTarget;
+    const fields = form.elements;
+    const file = fields.package.files[0];
+    if (!file || !file.name.toLowerCase().endsWith(".pkg") || file.size > 16 * 1024 ** 3) {
+        throw new Error("Выберите файл .pkg размером до 16 ГиБ.");
+    }
+    const metadata = new URLSearchParams({title: fields.title.value, category: fields.category.value, description: fields.description.value});
+    const button = form.querySelector("button");
+    button.disabled = true;
+    button.textContent = "Загрузка…";
+    const requestToken = token;
+    try {
+        await api(`/v1/admin/store/packages?${metadata}`, "POST", file);
+        if (requestToken === token && section === "store") {
+            form.reset();
+            page = 0;
+            await load();
+            notice.textContent = "Пакет сохранён в черновики.";
+        }
+    } finally {
+        button.disabled = false;
+        button.textContent = "Загрузить в черновики";
+    }
+}));
 byId("news").addEventListener("submit", run(async (event) => {
     const form = event.currentTarget;
     const fields = new FormData(form);

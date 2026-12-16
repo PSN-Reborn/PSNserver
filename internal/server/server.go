@@ -194,7 +194,17 @@ func New(shutdown context.Context, db *pgxpool.Pool, cfg config.Config, logger *
 	return s.requestMetrics.observe(logger, requestLimit(limitRequests(mux))), nil
 }
 
-func requestLimit(next http.Handler) http.Handler { return http.MaxBytesHandler(next, 1<<20) }
+func requestLimit(next http.Handler) http.Handler {
+	ordinary := http.MaxBytesHandler(next, 1<<20)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/admin/store/packages" {
+			// The upload handler authenticates before reading and caps the stream.
+			next.ServeHTTP(w, r)
+			return
+		}
+		ordinary.ServeHTTP(w, r)
+	})
+}
 func (s *server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "operational"})
 }

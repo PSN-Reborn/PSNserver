@@ -32,6 +32,7 @@
             <button data-section="reports">Жалобы</button><button data-section="audit">Журнал</button>
             <button data-section="oauth">OAuth</button>
             <button data-section="news">Новости</button>
+            <button data-section="store">PlayStation Store</button>
             <span class="nav-label">Система</span>
             <button data-section="diagnostics">Диагностика</button>
             <button data-section="sessions">Сессии</button>
@@ -64,6 +65,14 @@
             <label><input name="public" type="checkbox" checked> Публичный клиент</label>
             <button>Зарегистрировать</button>
             <output id="client-secret"></output>
+        </form>
+        <form id="store-upload" hidden>
+            <h2>Загрузить игру</h2>
+            <label>Название <input name="title" required maxlength="160"></label>
+            <label>Категория <input name="category" required maxlength="80"></label>
+            <label>Описание <textarea name="description" maxlength="2000"></textarea></label>
+            <label>Пакет PS3 <input name="package" type="file" accept=".pkg" required></label>
+            <button type="submit">Загрузить в черновики</button>
         </form>
         <form id="news" hidden>
             <h2 id="news-editor">Новая новость</h2>

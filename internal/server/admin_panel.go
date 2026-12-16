@@ -39,6 +39,10 @@ func (s *server) registerAdminPanel(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /v1/admin/reports/{id}", s.adminReviewReport)
 	mux.HandleFunc("POST /v1/admin/news", s.adminSaveNews)
 	mux.HandleFunc("PUT /v1/admin/news/{id}", s.adminSaveNews)
+	mux.HandleFunc("POST /v1/admin/store/packages", s.adminUploadStorePackage)
+	mux.HandleFunc("PATCH /v1/admin/store/packages/{id}", s.adminPublishStorePackage)
+	mux.HandleFunc("GET /v1/store/catalog", s.storeCatalog)
+	mux.HandleFunc("GET /v1/store/packages/{id}", s.storePackageDownload)
 }
 
 func (s *server) panelAdmin(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -133,6 +137,10 @@ func (s *server) adminPanelData(w http.ResponseWriter, r *http.Request) {
 			SELECT n.id,n.title,n.body,n.published_at,n.updated_at,u.online_id AS editor
 			FROM whats_new_news n JOIN users u ON u.id=n.updated_by
 			ORDER BY n.updated_at DESC,n.id DESC LIMIT $1 OFFSET $2) item`
+	case "store":
+		query = `SELECT row_to_json(item) FROM (
+			SELECT content_id,title,description,category,byte_size,sha256,published_at
+			FROM store_packages ORDER BY updated_at DESC,content_id LIMIT $1 OFFSET $2) item`
 	default:
 		http.NotFound(w, r)
 		return

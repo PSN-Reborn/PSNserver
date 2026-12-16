@@ -48,6 +48,7 @@ type Config struct {
 	GameRegistryPath            string
 	GameRegistryGenerations     string
 	GameRegistryHelper          string
+	StorePackageDir             string
 }
 
 func Load() (Config, error) {
@@ -72,6 +73,7 @@ func Load() (Config, error) {
 		AdminMatchingProbeAddr:      os.Getenv("PSN_ADMIN_MATCHING_PROBE_ADDR"),
 		AdminScoreDatabaseURL:       os.Getenv("PSN_ADMIN_SCORE_DATABASE_URL"),
 		AdminMatchmakingDatabaseURL: os.Getenv("PSN_ADMIN_MATCHMAKING_DATABASE_URL"),
+		StorePackageDir:             os.Getenv("PSN_STORE_PACKAGE_DIR"),
 	}
 	for name, target := range map[string]*[]string{
 		"PSN_MATCHING_DISCOVERY_TITLES": &c.MatchingTitles,
