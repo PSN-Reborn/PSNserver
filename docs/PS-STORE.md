@@ -27,6 +27,12 @@ A separate Windows HTTPS probe to the session URL stopped at certificate
 verification (`SEC_E_UNTRUSTED_ROOT`). That result does not establish the
 guest TLS outcome or the cause of the maintenance dialog.
 
+The Store `HttpThread` also reads `USRDIR/SSL/ca-bundle.crt`, which lacks
+ISRG Root X1. A host-side probe using that bundle failed issuer verification
+against `psn.lcereborn.xyz`. With ISRG Root X1 from the firmware's
+`CA_LIST.cer`, separate probes verified the Reborn certificate chain and
+hostname over TLS 1.2 and 1.3. Guest verification against Reborn is pending.
+
 Reborn's `/native/store/crGuestSess.action` and `/native/store/delSess.action`
 are separate from the Swordfish session.
 
@@ -39,8 +45,11 @@ scripts under `USRDIR/AppCacheGroup_00`, inspected offline:
 | --- | --- |
 | `KamajiAuth.js` | Requests NP ticket version `4.0` for `IP9100-NPIA00031_00` and URL-encodes its standard Base64 representation. |
 | `Kamaji.js` (session) | Posts `ticket` and optional `duid`; the feature-gated OAuth flow instead sends `token`. The guest form sends `country_code`, `language_code`, and `date_of_birth`. |
+| `FeatureFlagManager.js`, `Kamaji.js` (OAuth), `NP.js` | `oauth-session` defaults to enabled. When the native PS3 authorization-code APIs are available, the OAuth flow calls `getPS3AuthCode` and `getOauthTokenFromAuthCode`. The prepared HTTP request in guest memory did not identify the form used in the observed run. |
+| `KamajiSession.js`, `NP.js` | On PS3 the regular session requires an eligible NP environment (or explicit credential configuration) and `engine.np.hasAccount`. Otherwise the client uses the guest form. XMB sign-in alone does not identify which form was submitted. |
 | `Kamaji.js` (session response) | Reads `sessionUrl`, `accountId`, `onlineId`, `age`, `account_type`, `country`, `language`, `timestamp`, and optional `currencies`. |
-| `Kamaji.js` (profile, stores) | Requests `user/profile` and `user/stores` relative to `sessionUrl`. Reads `onlineid` or `onlinename` from the profile, and `base_url` and `root_url` from stores. Derives its search URL by replacing `container` with `tumbler` in `root_url`. |
+| `Kamaji.js` (profile, stores) | Requests `user/profile` and `user/stores` relative to `sessionUrl`. Reads `onlineid` or `onlinename` from the profile, and `base_url` and `root_url` from stores. |
+| `Kamaji.js` (search) | Replaces `container` with `tumbler` in `root_url` and appends the search term to that URL, replacing `%20` with `_`. Sends `start`, optional `size`, repeated `mode`, and `suggested_size`. |
 
 Reborn implements the signed-ticket session and profile on its configured
 HTTPS host. It checks the ticket signature, service, expiry and active account
